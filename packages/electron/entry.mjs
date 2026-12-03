@@ -29,7 +29,8 @@ startIdleHeapTrim();
 widenThreadPool();
 
 const versionBeforeRename = app.getVersion();
-app.setName('OpenChamber');
+// Fork: a packaged build keeps its own productName ("My OpenChamber") so it gets its own data dir and instance lock.
+app.setName(app.isPackaged ? app.getName() : 'OpenChamber');
 // external: https://github.com/electron/electron/blob/main/default_app/main.ts Preserve the version before renaming an unpackaged app; Electron default_app uses setVersion for package versions.
 if (app.getVersion() !== versionBeforeRename) {
   app.setVersion(versionBeforeRename);

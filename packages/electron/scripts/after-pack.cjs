@@ -20,14 +20,16 @@ module.exports = (context) => {
     execFileSync('codesign', ['--force', '--sign', '-', executablePath], { stdio: 'inherit' });
   }
 
-  const iconsDir = process.env.OPENCHAMBER_DESKTOP_CHANNEL === 'canary' ? 'icons-canary' : 'icons';
-  const sourceAssetsPath = path.join(__dirname, '..', 'resources', iconsDir, 'Assets.car');
+  if (process.env.OPENCHAMBER_DESKTOP_CHANNEL !== 'mine') {
+    const iconsDir = process.env.OPENCHAMBER_DESKTOP_CHANNEL === 'canary' ? 'icons-canary' : 'icons';
+    const sourceAssetsPath = path.join(__dirname, '..', 'resources', iconsDir, 'Assets.car');
 
-  if (!fs.existsSync(sourceAssetsPath)) {
-    throw new Error(`Missing compiled app icon asset catalog at ${sourceAssetsPath}`);
+    if (!fs.existsSync(sourceAssetsPath)) {
+      throw new Error(`Missing compiled app icon asset catalog at ${sourceAssetsPath}`);
+    }
+
+    fs.copyFileSync(sourceAssetsPath, path.join(resourcesPath, 'Assets.car'));
   }
-
-  fs.copyFileSync(sourceAssetsPath, path.join(resourcesPath, 'Assets.car'));
 
   const agentsPath = path.join(contentsPath, 'Library', 'LaunchAgents');
   fs.mkdirSync(agentsPath, { recursive: true });

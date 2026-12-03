@@ -34,10 +34,12 @@ const buildMacNotifier = () => {
     console.error(`[notifier] swiftc for ${target} failed${build.error ? `: ${build.error.message}` : ''}; install the Xcode command line tools to package the desktop app`);
     process.exit(1);
   }
-  const icons = process.env.OPENCHAMBER_DESKTOP_CHANNEL === 'canary' ? 'icons-canary' : 'icons';
+  const channel = process.env.OPENCHAMBER_DESKTOP_CHANNEL;
+  const icons = channel === 'canary' ? 'icons-canary' : channel === 'mine' ? 'icons-mine' : 'icons';
+  const appId = channel === 'mine' ? 'dev.pedro.myopenchamber' : packageJson.build.appId;
   fs.copyFileSync(path.join(root, 'resources', icons, 'icon.icns'), path.join(contents, 'Resources', 'icon.icns'));
   const plist = {
-    CFBundleIdentifier: `${packageJson.build.appId}.notifications`,
+    CFBundleIdentifier: `${appId}.notifications`,
     CFBundleName: 'OpenChamber Notifications',
     CFBundleDisplayName: 'OpenChamber',
     CFBundleExecutable: 'OpenChamber Notifications',

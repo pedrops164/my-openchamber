@@ -3109,6 +3109,8 @@ const applyUpdaterChannel = (channel, source = pickUpdaterSource({ mirrorFailedA
 
 const setupAutoUpdater = () => {
   if (!app.isPackaged) return;
+  // Fork: "My OpenChamber" must never replace itself with the upstream release; update it via scripts/mine-update.sh.
+  if (app.getName() !== 'OpenChamber') return;
   enableMacosDirectContentsUpdates({ app, systemPreferences });
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;

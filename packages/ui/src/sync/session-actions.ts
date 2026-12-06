@@ -62,7 +62,8 @@ import {
   type SessionMetadataRecord,
 } from "@/lib/sessionReviewMetadata"
 import { withContextObligatoryMessage, type ContextObligatoryMessage } from "@/lib/contextObligatoryMessages"
-import { getBtwOriginalSessionID, getBtwSessionID, isBtwSession, withoutBtwSessionLink } from "@/lib/sessionBtwMetadata"
+import { getBtwOriginalSessionID, isBtwSession } from "@/lib/sessionBtwMetadata"
+import { linkedForkIDs, withoutLinkedFork } from "@/lib/explain/explainMetadata"
 import { type LinkedIssue } from "@/lib/linkedIssues"
 import { type SessionWork } from "@/lib/sessionWorkMetadata"
 import { closesWorkOnPin, withSessionPinChange, withUserWorkState } from "@/lib/pinnedInWork"
@@ -1246,15 +1247,14 @@ async function cleanupReviewMetadataBeforeDelete(
 
   if (isBtwSession(session)) {
     const originalSessionID = getBtwOriginalSessionID(session)
-    if (originalSessionID) await unlinkParent(originalSessionID, (metadata) => withoutBtwSessionLink(metadata, sessionId))
+    if (originalSessionID) await unlinkParent(originalSessionID, (metadata) => withoutLinkedFork(metadata, sessionId))
     return
   }
 
-  const btwSessionID = getBtwSessionID(session)
-  if (btwSessionID) {
+  for (const forkID of linkedForkIDs(session)) {
     try {
       if (isStaleRuntime(expectedRuntimeKey)) return
-      await deleteSession(btwSessionID, { expectedRuntimeKey })
+      await deleteSession(forkID, { expectedRuntimeKey })
     } catch (error) {
       console.warn("[session-actions] failed to delete btw fork before parent delete", error)
     }
@@ -1560,7 +1560,7 @@ async function archiveSessionsNow(ids: string[], options?: ArchiveSessionsOption
 }
 
 function hasLinkedSessionCleanup(session: Session): boolean {
-  return isReviewSession(session) || isBtwSession(session) || Boolean(getBtwSessionID(session))
+  return isReviewSession(session) || isBtwSession(session) || linkedForkIDs(session).length > 0
 }
 
 function planArchiveBatches(ids: string[]) {

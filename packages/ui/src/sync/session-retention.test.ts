@@ -106,6 +106,13 @@ describe('retention eligibility', () => {
     expect(candidates([parent], 'archive')).toEqual([]);
   });
 
+  test('keeps an Explain fork while its parent lists it, and lets the parent go', () => {
+    const explain = { id: 'e1', sessionID: 'explain', messageID: 'm', anchor: { text: 'x', prefix: '', suffix: '', start: 0 }, providerID: 'p', modelID: 'm', createdAt: 1 };
+    const parent = session('parent', { metadata: { openchamber: { explains: [explain] } } });
+    expect(candidates([parent, session('explain')])).toEqual(['parent']);
+    expect(candidates([session('explain')])).toEqual(['explain']);
+  });
+
   test('orders descendants before ancestors regardless of timestamps or list order', () => {
     expect(candidates([session('root'), session('child', { parentID: 'root' }), session('leaf', { parentID: 'child' })]))
       .toEqual(['leaf', 'child', 'root']);

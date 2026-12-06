@@ -106,7 +106,7 @@ export const buildBtwInFlightNote = (
 
 export const btwSessionTitle = (question: string): string => `btw: ${question}`;
 
-function insertForkIntoDirectoryStore(session: Session, directory: string): void {
+export function insertForkIntoDirectoryStore(session: Session, directory: string): void {
   // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/core/src/session Forks publish no session.created event, so the normalized directory store needs an explicit insert.
   const store = getSyncChildStores().getChild(directory);
   if (!store) return;

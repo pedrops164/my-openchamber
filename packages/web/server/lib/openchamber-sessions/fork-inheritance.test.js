@@ -58,9 +58,9 @@ describe('sourceOwnedLinksPatch', () => {
     expect(sourceOwnedLinksPatch({ openchamber: { goal: { id: 'g', status: 'complete' } } })).toBeNull();
   });
 
-  it('removes the btw and review links but keeps the goal', () => {
-    expect(sourceOwnedLinksPatch({ openchamber: { goal: goal(false), btwSessionID: 'b', reviewSessionID: 'r', lead: { at: 1, digest: { now: ['x'] } } } }))
-      .toEqual({ btwSessionID: null, reviewSessionID: null, lead: null });
+  it('removes the btw, review and explain links but keeps the goal', () => {
+    expect(sourceOwnedLinksPatch({ openchamber: { goal: goal(false), btwSessionID: 'b', reviewSessionID: 'r', lead: { at: 1, digest: { now: ['x'] } }, explains: [{ id: 'e' }] } }))
+      .toEqual({ btwSessionID: null, reviewSessionID: null, lead: null, explains: null });
   });
 
   it('removes the btw marker of a btw source, keeps a review marker', () => {

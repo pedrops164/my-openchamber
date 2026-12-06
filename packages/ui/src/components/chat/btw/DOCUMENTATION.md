@@ -2,7 +2,7 @@
 
 ## Ownership
 
-This module owns the `/btw` peek panel, its composer dock priority, and its parent-scoped live identity. Session creation, promotion, deletion, and inherited-history filtering belong to `@/lib/btw`; transient panel state belongs to `useBtwStore`.
+This module owns the `/btw` peek panel, its composer dock priority, and its parent-scoped live identity. Session creation, promotion, deletion, and inherited-history filtering belong to `@/lib/btw`; transient panel state belongs to `useBtwStore`. `BtwThread` (a fork's transcript after its boundary, with its working row and requests) is also the body of an Explain box (`../explain`).
 
 ## Invariants
 

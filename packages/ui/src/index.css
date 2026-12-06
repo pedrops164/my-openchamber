@@ -364,6 +364,13 @@ button,
   background-color: var(--oc-text-selection);
 }
 
+/* Passages with an Explain thread (chat/explain) keep an info-tinted mark with
+   a dotted underline, so they read apart from quotes waiting in the composer. */
+::highlight(oc-chat-explain) {
+  background-color: color-mix(in srgb, var(--status-info) 22%, transparent);
+  text-decoration: underline dotted var(--status-info);
+}
+
 /* In-conversation search (chat/search): every occurrence tinted, the current
    one painted solid so the eye lands on it. */
 ::highlight(oc-chat-search) {

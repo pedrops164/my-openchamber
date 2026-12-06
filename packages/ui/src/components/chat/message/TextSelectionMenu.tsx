@@ -33,6 +33,7 @@ import {
 import { appendWithLineBreaks } from '../composer/text';
 import { SelectionApprovalButton } from './SelectionApprovalButton';
 import { SelectionCommentInput } from './SelectionCommentInput';
+import { ExplainSelectionButton } from '../explain/ExplainSelectionButton';
 import { GUEST_ITEM_MESSAGE_TEXT_MAX } from '@openchamber/sdk';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
@@ -882,6 +883,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                 <span className="min-w-0 whitespace-normal">{t('chat.textSelection.actions.askOpenChamber')}</span>
               </button>
             ) : null}
+            {answerSelection && currentSessionId && selectedMessageId ? <ExplainSelectionButton mobile sessionId={currentSessionId} directory={currentSessionDirectory ?? effectiveDirectory} messageId={selectedMessageId} markdown={selectedTextMarkdown} captureAnchor={captureCommentAnchor} onStarted={hideMenu} /> : null}
 
             {!isVSCodeRuntime() ? (
               <button
@@ -987,6 +989,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               </HoverTooltip>
             </>
           ) : null}
+          {answerSelection && currentSessionId && selectedMessageId ? <ExplainSelectionButton mobile={false} sessionId={currentSessionId} directory={currentSessionDirectory ?? effectiveDirectory} messageId={selectedMessageId} markdown={selectedTextMarkdown} captureAnchor={captureCommentAnchor} onStarted={hideMenu} /> : null}
 
 
           {!isVSCodeRuntime() ? (

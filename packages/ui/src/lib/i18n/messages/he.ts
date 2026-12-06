@@ -15,6 +15,7 @@ import { htmlRenderI18n } from './html-render.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
+import { explainI18n } from './explain.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
@@ -4007,6 +4008,7 @@ export const dict = {
   ...browserAuthI18n.he,
   ...documentToolbarI18n.he,
   ...uiBlocksI18n.he,
+  ...explainI18n.he,
   ...updateDialogCanaryI18n.he, ...updateIdleI18n.he,
   ...aboutReleaseNotesI18n.he,
   ...connectionUnavailableI18n.he,

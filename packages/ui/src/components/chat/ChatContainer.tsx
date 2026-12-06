@@ -12,6 +12,7 @@ import { type MessageListHandle } from './MessageList';
 import { useScrollShadow } from '@/components/ui/useScrollShadow';
 import { useMobileCommentComposerOwner } from './composer/comment/MobileCommentComposerContext';
 import { ChatQuoteHighlightLayer } from './message/ChatQuoteHighlightLayer';
+import { ExplainLayer } from './explain/ExplainLayer';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -389,6 +390,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     resolveUiPageMessageId={resolveUiPageMessageId}
                     scrollToUiPageRow={scrollToUiPageRow}
                 />
+                <ExplainLayer scrollNode={scrollNode} />
                 {scrollNode && currentSessionId ? <HoistedUiPageSelection key={currentSessionKey ?? currentSessionId} scrollNode={scrollNode} sessionId={currentSessionId} /> : null}
                 <div
                     ref={chatRootRef}

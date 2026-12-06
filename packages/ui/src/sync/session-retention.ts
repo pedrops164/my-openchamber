@@ -4,6 +4,7 @@ import { getSafeStorage } from '@/stores/utils/safeStorage';
 import type { Session } from "@/lib/opencode/model"
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
+import { explainForkIDs } from '@/lib/explain/explainMetadata';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isSessionPinned, isSessionPinnedInMetadata } from '@/lib/sessionPins';
@@ -152,8 +153,9 @@ export function buildSessionRetentionCandidates({
   const sorted = sessions.filter((session) => isArchived(session) === onlyArchived)
     .sort((a, b) => retentionTimestamp(b, onlyArchived) - retentionTimestamp(a, onlyArchived));
   const protectedIds = new Set(sorted.slice(0, RETENTION_KEEP_RECENT).map((session) => session.id));
+  const explainForks = explainForkIDs(sessions);
   for (const session of sessions) {
-    if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
+    if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || explainForks.has(session.id) || session.id === currentSessionId
       || activeSessionIds.has(session.id) || isKept?.(session) || !isOlderThanCutoff(session, cutoff, onlyArchived)) {
       protectedIds.add(session.id);
     }
@@ -258,7 +260,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
       const state = useGlobalSessionsStore.getState();
       const session = state.entityById.get(id);
       if (!session) continue;
-      if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
+      if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || explainForkIDs(state.entityById.values()).has(id) || session.id === useSessionUIStore.getState().currentSessionId
         || useGlobalSessionStatusStore.getState().activeSessionIds.has(id) || isSessionKeptByUser(session)
         || !isOlderThanCutoff(session, cutoff, onlyArchived)) continue;
       if (action === 'delete') {

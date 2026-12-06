@@ -405,7 +405,8 @@ const BtwMessages: React.FC<{
     bodyRef: React.RefObject<HTMLDivElement | null>;
     contentRef: React.RefObject<HTMLDivElement | null>;
     onBodyScroll: (event: React.UIEvent<HTMLDivElement>) => void;
-}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll }) => {
+    maxHeight?: number;
+}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll, maxHeight }) => {
     const { t } = useI18n();
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
     useDropSettledFormDrafts({ sessionId: sessionRef.btwSessionId, directory: sessionRef.directory }, data.sessionForms, data.sessionRecoveredQuestions, runtimeKey);
@@ -428,6 +429,7 @@ const BtwMessages: React.FC<{
             data-scroll-shadow="true"
             data-selection-menu-boundary="true"
             outerClassName="max-h-[min(55vh,520px)] min-h-0"
+            outerStyle={maxHeight === undefined ? undefined : { maxHeight }}
             className="px-3 py-1"
             disableHorizontal
         >
@@ -471,6 +473,41 @@ const BtwMessages: React.FC<{
                 </div>
             </div>
         </ScrollableOverlay>
+    );
+};
+
+const withoutOpeningQuestion = (data: BtwSessionData): BtwSessionData => {
+    const [first, ...rest] = data.messageRecords;
+    if (first?.info.role !== 'user') return data;
+    return { ...data, messageRecords: rest };
+};
+
+export const BtwThread: React.FC<{
+    sessionRef: BtwSessionRef;
+    boundaryMessageID: string | null;
+    hideOpeningQuestion: boolean;
+    maxHeight: number;
+    pending: React.ReactNode;
+}> = ({ sessionRef, boundaryMessageID, hideOpeningQuestion, maxHeight, pending }) => {
+    const sessionData = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
+    const data = React.useMemo(() => (hideOpeningQuestion ? withoutOpeningQuestion(sessionData) : sessionData), [hideOpeningQuestion, sessionData]);
+    const bodyRef = React.useRef<HTMLDivElement | null>(null);
+    const contentRef = React.useRef<HTMLDivElement | null>(null);
+    const handleBodyScroll = useAutoScroll(bodyRef, contentRef, !data.isEmpty);
+    if (sessionData.isEmpty) return pending;
+    return (
+        <ChatSurfaceProvider mode="peek">
+            <ChatTranscriptDirectoryContext.Provider value={sessionRef.directory}>
+                <BtwMessages
+                    sessionRef={sessionRef}
+                    data={data}
+                    bodyRef={bodyRef}
+                    contentRef={contentRef}
+                    onBodyScroll={handleBodyScroll}
+                    maxHeight={maxHeight}
+                />
+            </ChatTranscriptDirectoryContext.Provider>
+        </ChatSurfaceProvider>
     );
 };
 

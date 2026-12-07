@@ -67,7 +67,8 @@ export const pickUsageHeadline = (
   const quotaProviderId = resolveQuotaProviderId(modelProviderId);
   if (!quotaProviderId) return null;
 
-  const direct = groups.find((candidate) => normalize(candidate.providerId) === quotaProviderId);
+  const matching = groups.filter((candidate) => normalize(candidate.providerId) === quotaProviderId);
+  const direct = matching.find((candidate) => candidate.active) ?? matching[0];
   if (direct) return pickGroupRow(direct);
 
   const providerId = normalize(modelProviderId);

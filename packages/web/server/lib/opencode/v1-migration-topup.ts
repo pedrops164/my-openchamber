@@ -24,7 +24,7 @@ export interface V1MigrationOutcome {
   reason?: string;
 }
 
-const resolveOpenCodeDbPath = (env: NodeJS.ProcessEnv) => {
+export const resolveOpenCodeDbPath = (env: NodeJS.ProcessEnv) => {
   const dataDir = getOpenCodeDataDir(env);
   const configured = (env.OPENCODE_DB ?? '').trim();
   if (configured && configured !== ':memory:') return path.resolve(dataDir, configured);

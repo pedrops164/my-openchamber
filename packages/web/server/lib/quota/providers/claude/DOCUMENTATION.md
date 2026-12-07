@@ -28,8 +28,12 @@ belong to the parent module. Its Claude semantics are documented in
   behaviour below is unchanged.
 - With two or more homes the result lists `accounts`, one reading per home with
   its account name (the `oauthAccount.emailAddress` in the home's
-  `.claude.json`, else the path) and plan; the top-level reading is the first
-  home's, which is the one Claude Agent uses by default. Each home keeps its own
+  `.claude.json`, else the path), plan and whether it is the active one. The
+  active account and the top-level reading are the home OpenCode last ran Claude
+  Agent on (its `last-account` record, read from the OpenCode database
+  read-only) when that reading succeeded, else the first home that answered,
+  else that same home or the first one; the top-level `ok`, `usage` and error
+  always come from one reading. Each home keeps its own
   cached reading and rate-limit cooldown, so one account's expiry or 429 never
   shows on, or hides, another.
 - Credentials are read-only. Expiry is epoch milliseconds when reported, and
@@ -67,3 +71,12 @@ The provider list, the user's selection of providers, logos and the VS Code
 bridge all key on the provider id. Accounts inside the one `claude` result keep
 every one of those unchanged; clients that do not read `accounts` see the first
 home exactly as before, and the compact usage list draws one group per account.
+
+### Why OpenCode's `last-account` and not the first configured home
+
+Claude Agent starts on the first home but moves a session to the next one when a
+limit is reached and remembers the winner, so the first home can be the one no
+session is using. The record is OpenCode's own state, read-only; when it cannot
+be read the first account that answered stands in. The key is the plugin
+storage key OpenCode 2.4 writes (`plugin:` plus the UTF-16 hex of
+`opencode.provider.claude-agent`, then `:last-account`).

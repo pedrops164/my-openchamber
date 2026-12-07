@@ -62,6 +62,7 @@ export interface QuotaResult<ProviderId extends string | null = string, Provider
 export interface QuotaAccountReading {
   key: string;
   label: string;
+  active: boolean;
   ok: boolean;
   usage: ProviderUsage | null;
   error?: string;

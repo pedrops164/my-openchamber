@@ -21,6 +21,7 @@ const group = (
   providers: string[] = [],
 ): UsageProviderGroup => ({
   key: providerId,
+  active: true,
   providerId: providerId as UsageProviderGroup['providerId'],
   providerName: providerId,
   providers,

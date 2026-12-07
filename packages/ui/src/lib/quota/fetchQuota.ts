@@ -106,6 +106,7 @@ export const fetchQuota = async (
       accounts: z.array(z.object({
         key: z.string(),
         label: z.string(),
+        active: z.boolean(),
         ok: z.boolean(),
         usage: usageSchema.nullable(),
         error: z.string().optional(),

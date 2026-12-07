@@ -102,6 +102,7 @@ export interface ProviderResult {
 export interface ProviderAccountReading {
   key: string;
   label: string;
+  active: boolean;
   ok: boolean;
   usage: ProviderUsage | null;
   error?: string;

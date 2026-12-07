@@ -279,13 +279,15 @@ test('a provider that reports several accounts shows one group per account, each
     providerId: 'claude', providerName: 'Claude', configured: true, ok: true, fetchedAt: 1,
     usage: window5h(31), accountLabel: 'team@example.com',
     accounts: [
-      { key: 'a', label: 'team@example.com', ok: true, usage: window5h(31), planLabel: 'team' },
-      { key: 'b', label: 'me@example.com', ok: true, usage: window5h(64), planLabel: 'max' },
-      { key: 'c', label: '~/.claude-old', ok: false, usage: null, error: 'Claude session expired.' },
+      { key: 'a', label: 'team@example.com', active: false, ok: true, usage: window5h(31), planLabel: 'team' },
+      { key: 'b', label: 'me@example.com', active: true, ok: true, usage: window5h(64), planLabel: 'max' },
+      { key: 'c', label: '~/.claude-old', active: false, ok: false, usage: null, error: 'Claude session expired.' },
     ],
   };
+  const previousProvider = useConfigStore.getState().currentProviderId;
   const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ providers: ['claude'] }));
   try {
+    useConfigStore.setState({ currentProviderId: 'claude-agent' });
     useUIStore.setState({ workStatusExpandedSections: {} });
     useQuotaStore.setState({ dropdownProviderIds: ['claude'], results: [claude], displayMode: 'usage' });
     await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} /></I18nProvider>));
@@ -300,6 +302,45 @@ test('a provider that reports several accounts shows one group per account, each
     const bodies = new Set(Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
       .map((button) => button.getAttribute('aria-controls')));
     expect(bodies.size).toBe(2);
+    const heading = container.querySelector<HTMLButtonElement>('[data-work-status-heading] button[aria-expanded]');
+    expect(document.getElementById(heading?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('64%');
+  } finally {
+    useConfigStore.setState({ currentProviderId: previousProvider });
+    network.mockRestore();
+    useQuotaStore.setState(previousQuota, true);
+    useUIStore.setState(previousUI, true);
+    await close();
+  }
+});
+
+test('when every account fails, each account keeps its own error after a refresh', async () => {
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const failed: ProviderResult = {
+    providerId: 'claude', providerName: 'Claude', configured: true, ok: false, fetchedAt: 1, usage: null,
+    error: 'Claude session expired.', selection: 'same',
+    accounts: [
+      { key: 'a', label: 'team@example.com', active: true, ok: false, usage: null, error: 'Claude session expired.' },
+      { key: 'b', label: 'me@example.com', active: false, ok: false, usage: null, error: 'Rate limited. Retrying soon.' },
+    ],
+  };
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const requestPath = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    if (requestPath === '/api/quota/claude') return Response.json(failed);
+    return Response.json({ providers: ['claude'] });
+  });
+  try {
+    useUIStore.setState({ workStatusExpandedSections: {} });
+    useQuotaStore.setState({ dropdownProviderIds: ['claude'], results: [{ ...failed, accounts: [] }], refreshErrors: {}, displayMode: 'usage' });
+    await act(async () => { await useQuotaStore.getState().fetchProviderQuota('claude'); });
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} /></I18nProvider>));
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-work-status-heading] button[aria-expanded]')?.click());
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('team@example.comClaude session expired.');
+    expect(text).toContain('me@example.comRate limited. Retrying soon.');
   } finally {
     network.mockRestore();
     useQuotaStore.setState(previousQuota, true);

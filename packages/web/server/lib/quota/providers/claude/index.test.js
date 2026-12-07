@@ -14,11 +14,14 @@ const homes = vi.fn();
 
 import { fetchQuota, isConfigured, resetClaudeQuotaCache } from './index.js';
 import { configureClaudeAgentHomes } from './homes.js';
+import { configureClaudeActiveHome } from './active-home.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 configureClaudeAgentHomes(() => homes());
+const activeHome = vi.fn();
+configureClaudeActiveHome(() => activeHome());
 
 const CREDENTIAL = {
   accessToken: 'access-a',
@@ -62,6 +65,7 @@ beforeEach(() => {
   context.mockReturnValue({ configDir: null, error: null });
   connected.mockReturnValue(true);
   homes.mockReturnValue([]);
+  activeHome.mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -127,6 +131,19 @@ describe('Claude quota provider', () => {
     expect(result.accounts.map((account) => [account.label, account.planLabel, account.usage.windows['5h'].usedPercent]))
       .toEqual([['/home/team', 'team', 30], ['/home/personal', 'max', 70]]);
     expect(new Set(result.accounts.map((account) => account.key)).size).toBe(2);
+    expect(result.accounts.map((account) => account.active)).toEqual([true, false]);
+  });
+
+  it('leads with the account OpenCode last ran Claude Agent on', async () => {
+    homes.mockReturnValue(['/home/team', '/home/personal']);
+    activeHome.mockReturnValue('/home/personal');
+    credential.mockImplementation((selected) => ({ ...CREDENTIAL, accessToken: `access-${selected.configDir}`, planLabel: selected.configDir === '/home/team' ? 'team' : 'max' }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(PAYLOAD)));
+
+    const result = await fetchQuota();
+
+    expect(result).toMatchObject({ ok: true, planLabel: 'max', accountLabel: '/home/personal' });
+    expect(result.accounts.map((account) => account.active)).toEqual([false, true]);
   });
 
   it('keeps each home to its own reading when one is expired or rate limited', async () => {
@@ -141,8 +158,11 @@ describe('Claude quota provider', () => {
       .mockResolvedValueOnce(errorResponse(429));
     vi.stubGlobal('fetch', fetchMock);
 
+    activeHome.mockReturnValue('/home/personal');
     const first = await fetchQuota();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(first).toMatchObject({ ok: true, accountLabel: '/home/team' });
+    expect(first.usage.windows['5h'].usedPercent).toBe(5);
     expect(first.accounts.map((account) => account.ok)).toEqual([true, false]);
     expect(first.accounts[1].error).toContain('expired');
 

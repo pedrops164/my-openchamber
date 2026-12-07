@@ -1,6 +1,8 @@
 import { fetchWithOutboundProxy } from '../../../outbound-proxy.js';
 
 import { createHash } from 'crypto';
+import os from 'os';
+import path from 'path';
 
 import { buildResult } from '../../utils/index.js';
 import type { ProviderUsage, QuotaAccountReading, QuotaResult } from '../../utils/contracts.js';
@@ -10,6 +12,7 @@ import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } 
 import type { ClaudeCredential, ClaudeCredentialContext } from './auth.js';
 import { toClaudeUsage } from './transforms.js';
 import { claudeHomeLabel, isDefaultClaudeHome, readClaudeAgentHomes } from './homes.js';
+import { readClaudeActiveHome } from './active-home.js';
 
 export const providerId = 'claude';
 export const providerName = 'Claude';
@@ -184,10 +187,13 @@ const selectionKeyOf = (contexts: ClaudeCredentialContext[]) =>
 const selectionOf = (contexts: ClaudeCredentialContext[]) =>
   createHash('sha256').update(selectionKeyOf(contexts)).digest('hex').slice(0, 16);
 
-const accountOf = (context: ClaudeCredentialContext, result: QuotaResult): QuotaAccountReading => {
+const homeOf = (context: ClaudeCredentialContext) => context.configDir ?? path.join(os.homedir(), '.claude');
+
+const accountOf = ({ context, result }: HomeReading, active: boolean): QuotaAccountReading => {
   const account: QuotaAccountReading = {
     key: selectionOf([context]),
     label: claudeHomeLabel(context.configDir),
+    active,
     ok: result.ok,
     usage: result.usage,
   };
@@ -198,17 +204,20 @@ const accountOf = (context: ClaudeCredentialContext, result: QuotaResult): Quota
 
 type HomeReading = { context: ClaudeCredentialContext; result: QuotaResult };
 
-const combine = ([first, ...rest]: HomeReading[]): QuotaResult => {
+const combine = (readings: HomeReading[]): QuotaResult => {
+  const [first] = readings;
   if (!first) return failure('Not configured', { configured: false });
-  if (rest.length === 0) return first.result;
-  const readings = [first, ...rest];
-  const accounts = readings.map(({ context, result }) => accountOf(context, result));
+  if (readings.length === 1) return first.result;
+  const activeHome = readClaudeActiveHome();
+  const inUse = readings.find((reading) => homeOf(reading.context) === activeHome);
+  const active = (inUse?.result.ok ? inUse : undefined)
+    ?? readings.find((reading) => reading.result.ok)
+    ?? inUse
+    ?? first;
   return {
-    ...first.result,
-    ok: readings.some(({ result }) => result.ok),
-    configured: readings.some(({ result }) => result.configured),
-    accountLabel: claudeHomeLabel(first.context.configDir),
-    accounts,
+    ...active.result,
+    accountLabel: claudeHomeLabel(active.context.configDir),
+    accounts: readings.map((reading) => accountOf(reading, reading === active)),
   };
 };
 

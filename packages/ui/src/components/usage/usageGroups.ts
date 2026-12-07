@@ -16,6 +16,7 @@ type GroupReading = Pick<ProviderResult, 'usage' | 'ok' | 'error' | 'planLabel' 
 
 export type UsageProviderGroup = {
   key: string;
+  active: boolean;
   providerId: QuotaProviderId;
   providerName: string;
   planLabel?: string | null;
@@ -55,7 +56,7 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
       .flatMap((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
         const refreshError = refreshErrors[providerMeta.id];
-        const groupOf = (key: string, reading: GroupReading | undefined): UsageProviderGroup => {
+        const groupOf = (key: string, reading: GroupReading | undefined, active: boolean): UsageProviderGroup => {
           const rows: UsageLimitRow[] = [];
 
           for (const [label, window] of Object.entries(reading?.usage?.windows ?? {})) {
@@ -90,6 +91,7 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
 
           return {
             key,
+            active,
             providerId: providerMeta.id,
             providerName: providerMeta.name,
             planLabel: reading?.planLabel,
@@ -101,10 +103,11 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
         };
 
         const accounts = result?.accounts ?? [];
-        if (accounts.length < 2) return [groupOf(providerMeta.id, result)];
+        if (accounts.length < 2) return [groupOf(providerMeta.id, result, true)];
         return accounts.map((account) => groupOf(
           `${providerMeta.id}:${account.key}`,
           { ...account, accountLabel: account.label },
+          account.active,
         ));
       });
   }, [dropdownProviderIds, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);

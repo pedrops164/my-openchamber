@@ -723,8 +723,20 @@ describe("ordering and trimming", () => {
     expect(draft.session.map((item) => item.id)).toEqual(["ses_1", "ses_9"])
   })
 
+  test("trimming past the limit spares a session whose transcript is loaded, such as the one on screen", () => {
+    const draft = state({
+      session: [older()],
+      limit: 1,
+      message: { ses_9: [assistant({ id: "msg_1", sessionID: "ses_9" })] },
+    })
+
+    apply(draft, { type: "session.created", properties: { info: newest() } })
+
+    expect(draft.session.map((item) => item.id)).toEqual(["ses_1", "ses_9"])
+  })
+
   test("trimming past the limit drops the oldest session, not the one just created", () => {
-    const draft = state({ session: [older()], limit: 1 })
+    const draft = state({ session: [older()], limit: 1, message: {} })
 
     apply(draft, { type: "session.created", properties: { info: newest() } })
 
@@ -733,7 +745,7 @@ describe("ordering and trimming", () => {
 
   test("a just-created subagent survives trimming so its parent can find it", () => {
     const parent = session({ id: "ses_5", title: "Parent", time: { created: 5, updated: 5 } })
-    const draft = state({ session: [parent, older()], limit: 2 })
+    const draft = state({ session: [parent, older()], limit: 2, message: {} })
 
     apply(draft, {
       type: "session.created",

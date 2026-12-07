@@ -18,7 +18,9 @@ import { uiBlocksI18n } from './ui-blocks.i18n';
 import { explainI18n } from './explain.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -39,6 +41,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -75,6 +78,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -167,7 +172,9 @@ export const dict = {
   ...explainI18n.tr,
   ...updateDialogCanaryI18n.tr, ...updateIdleI18n.tr,
   ...aboutReleaseNotesI18n.tr,
+  ...themePackageI18n.tr,
   ...connectionUnavailableI18n.tr,
+  ...partLoadFailedI18n.tr,
   ...updateCheckErrorsI18n.tr,
   ...secretRequestI18n.tr,
   ...questionsInChatI18n.tr,
@@ -188,6 +195,7 @@ export const dict = {
   ...memoryDreamingI18n.tr,
   ...usageToolI18n.tr,
   ...externalOpenCodePluginI18n.tr,
+  ...enterpriseAgentPolicyI18n.tr,
   ...openchamberToolsLayoutI18n.tr,
   ...openchamberToolOutputI18n.tr,
   ...opencodeToolOutputI18n.tr,
@@ -223,6 +231,8 @@ export const dict = {
   ...chatExchangeI18n['tr'],
   ...integrateConflictI18n['tr'],
   ...workflowsI18n['tr'],
+  ...workflowsPanelI18n['tr'],
+  ...workflowWebhooksI18n['tr'],
   ...subagentsI18n['tr'],
   ...sessionReferencesI18n['tr'],
   ...guestStatusViewI18n['tr'],
@@ -3365,6 +3375,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Sunucu bekleniyor...',
   'updateDialog.status.autoReloadHint': 'Güncelleme tamamlandığında sayfa otomatik olarak yeniden yüklenecek.',
   'updateDialog.fallback.updateViaTerminal': 'Ya da terminalden güncelleyin:',
+  'updateDialog.fallback.runAsRoot': 'Sunucuda root olarak çalıştırın:',
+  'updateDialog.error.npmPermissionDenied': '{directory} dizinine yazılamıyor.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} kullanılabilir. Çalıştığı bilgisayarda güncelleyin.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version}, OpenCode {required} gerektirir. Bu sunucuda {current} var. Önce OpenCode’u güncelleyin.',
   'updateDialog.actions.copyCommand': 'Komutu kopyala',
@@ -3889,6 +3901,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Bağlantıyı açın, sonra devam edin.',
   'chat.permissionCard.title': 'İzin gerekli',
   'chat.permissionCard.summary.externalDirectory': "Proje dışındaki dosyalara erişim",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Proje dışındaki herhangi bir klasör",
   'chat.permissionCard.summary.read': "Dosya oku",
   'chat.permissionCard.summary.edit': "Dosyaları düzenle",
   'chat.permissionCard.summary.shell': "Komut çalıştır",
@@ -3919,6 +3932,10 @@ export const dict = {
   'chat.dispatchedSession.completedUntitled': 'Oturum tamamlandı',
   'chat.dispatchedSession.failedUntitled': 'Oturum başarısız oldu',
   'chat.dispatchedSession.cancelledUntitled': 'Oturum durduruldu',
+  'chat.dispatchedSession.waiting': 'Oturum bekliyor: {title}',
+  'chat.dispatchedSession.waitingUntitled': 'Oturum bekliyor',
+  'chat.dispatchedSession.needsDecision': 'Oturum bir karar bekliyor: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'Oturum bir karar bekliyor',
   'chat.dispatchedSession.showAnswer': 'Yanıtı göster',
   'chat.dispatchedSession.hideAnswer': 'Yanıtı gizle',
   'chat.dispatchedSession.open': 'Oturumu aç',
@@ -4076,6 +4093,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Her çalıştırma başlarken varsayılan modeli, düşünme düzeyini ve ajanı Ayarlar → Oturumlar\'dan (ya da projenin kendi varsayılanlarından) alır.',
   'sessions.scheduledTasks.editor.worktree.label': 'Her çalıştırmayı yeni bir worktree\'de çalıştır',
   'sessions.scheduledTasks.editor.worktree.hint': 'Her çalıştırma kendi worktree\'sini ve dalını alır.',
+  'sessions.scheduledTasks.editor.check.label': 'Yalnızca şu koşulda çalıştır',
+  'sessions.scheduledTasks.editor.check.hint': 'Her çalıştırmadan önce bu komutu proje klasöründe çalıştırır. Hiçbir şey yazdırmazsa veya 1 koduyla çıkarsa çalıştırma atlanır. Aksi halde çıktısı prompt\'a eklenir.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Kaynak dal',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Koşudan sonra worktree\'yi temizle',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree ve dalı, koşu bitince silinir.',

@@ -18,7 +18,9 @@ import { uiBlocksI18n } from './ui-blocks.i18n';
 import { explainI18n } from './explain.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -39,6 +41,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -75,6 +78,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -228,7 +233,9 @@ export const dict = {
   ...explainI18n.de,
   ...updateDialogCanaryI18n.de, ...updateIdleI18n.de,
   ...aboutReleaseNotesI18n.de,
+  ...themePackageI18n.de,
   ...connectionUnavailableI18n.de,
+  ...partLoadFailedI18n.de,
   ...updateCheckErrorsI18n.de,
   ...secretRequestI18n.de,
   ...questionsInChatI18n.de,
@@ -249,6 +256,7 @@ export const dict = {
   ...memoryDreamingI18n.de,
   ...usageToolI18n.de,
   ...externalOpenCodePluginI18n.de,
+  ...enterpriseAgentPolicyI18n.de,
   ...openchamberToolsLayoutI18n.de,
   ...openchamberToolOutputI18n.de,
   ...opencodeToolOutputI18n.de,
@@ -284,6 +292,8 @@ export const dict = {
   ...chatExchangeI18n['de'],
   ...integrateConflictI18n['de'],
   ...workflowsI18n['de'],
+  ...workflowsPanelI18n['de'],
+  ...workflowWebhooksI18n['de'],
   ...subagentsI18n['de'],
   ...sessionReferencesI18n['de'],
   ...guestStatusViewI18n['de'],
@@ -3257,6 +3267,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Warten auf Server...',
   'updateDialog.status.autoReloadHint': 'Die Seite wird automatisch neu geladen, wenn das Update abgeschlossen ist.',
   'updateDialog.fallback.updateViaTerminal': 'Oder aktualisieren über Terminal:',
+  'updateDialog.fallback.runAsRoot': 'Auf dem Server als root ausführen:',
+  'updateDialog.error.npmPermissionDenied': 'Kein Schreibzugriff auf {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} ist verfügbar. Aktualisiere es auf dem Computer, auf dem es läuft.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} benötigt OpenCode {required}. Dieser Server hat {current}. Aktualisiere zuerst OpenCode.',
   'updateDialog.actions.copyCommand': 'Befehl kopieren',
@@ -3889,6 +3901,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Öffne den Link und fahre dann fort.',
   'chat.permissionCard.title': 'Berechtigung erforderlich',
   'chat.permissionCard.summary.externalDirectory': "Zugriff auf Dateien außerhalb des Projekts",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Beliebiger Ordner außerhalb des Projekts",
   'chat.permissionCard.summary.read': "Datei lesen",
   'chat.permissionCard.summary.edit': "Dateien bearbeiten",
   'chat.permissionCard.summary.shell': "Befehl ausführen",
@@ -3919,6 +3932,10 @@ export const dict = {
   'chat.dispatchedSession.completedUntitled': 'Sitzung beendet',
   'chat.dispatchedSession.failedUntitled': 'Sitzung fehlgeschlagen',
   'chat.dispatchedSession.cancelledUntitled': 'Sitzung gestoppt',
+  'chat.dispatchedSession.waiting': 'Sitzung wartet: {title}',
+  'chat.dispatchedSession.waitingUntitled': 'Sitzung wartet',
+  'chat.dispatchedSession.needsDecision': 'Sitzung braucht eine Entscheidung: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'Sitzung braucht eine Entscheidung',
   'chat.dispatchedSession.showAnswer': 'Antwort anzeigen',
   'chat.dispatchedSession.hideAnswer': 'Antwort ausblenden',
   'chat.dispatchedSession.open': 'Sitzung öffnen',
@@ -4076,6 +4093,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Jeder Lauf übernimmt beim Start Standardmodell, Denkstufe und Agent aus Einstellungen → Sitzungen (oder die Standards des Projekts).',
   'sessions.scheduledTasks.editor.worktree.label': 'Jede Ausführung in einem frischen Worktree ausführen',
   'sessions.scheduledTasks.editor.worktree.hint': 'Jede Ausführung erhält einen eigenen Worktree und Branch.',
+  'sessions.scheduledTasks.editor.check.label': 'Nur ausführen, wenn',
+  'sessions.scheduledTasks.editor.check.hint': 'Führt diesen Befehl vor jeder Ausführung im Projektordner aus. Gibt er nichts aus oder endet er mit Code 1, wird die Ausführung übersprungen. Sonst wird seine Ausgabe an den Prompt angehängt.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Quell-Branch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Worktree nach dem Lauf aufräumen',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree und Branch werden entfernt, wenn der Lauf endet.',

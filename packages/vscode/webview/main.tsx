@@ -1,7 +1,7 @@
 import { createVSCodeAPIs } from './api';
 import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
-import { findNotificationReply, observeTurnReply, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
+import { findNotificationReply, observeTurnReply, prepareNotificationLastMessage, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
 import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
@@ -27,6 +27,7 @@ import { applyVSCodeSettingsNavigation } from '@openchamber/ui/apps/vscodeSettin
 import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@openchamber/ui/apps/vscodeSessionNavigation';
 import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
 import { handleProviderBridgeRequest } from './providerBridgeRoutes';
+import { handleFsBridgeRequest } from './fsBridgeRoutes';
 import { jsonResponse } from './jsonResponse';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
@@ -95,8 +96,9 @@ const handleConnectionMessage = (event: MessageEvent) => {
   if (msg?.type === 'connectionStatus') {
     const payload: ConnectionStatus = msg.status;
     const error: string | undefined = msg.error;
-    const prevCliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: prevCliAvailable };
+    const previous = window.__OPENCHAMBER_CONNECTION__;
+    if (previous?.status === payload && previous.error === error) return;
+    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: previous?.cliAvailable ?? true };
     window.dispatchEvent(new CustomEvent('openchamber:connection-status', { detail: { status: payload, error } }));
   }
 };
@@ -591,23 +593,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     });
   }
 
-  if (pathname.startsWith('/api/fs/list')) {
-    const targetPath = url.searchParams.get('path') || '';
-    const respectGitignore = url.searchParams.get('respectGitignore') === 'true';
-    const data = await sendBridgeMessage('api:fs:list', { path: targetPath, respectGitignore });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/mkdir')) {
-    const body = await extractJsonBody(input, init, method);
-    const data = await sendBridgeMessage('api:fs:mkdir', { path: body.path });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/home')) {
-    const data = await sendBridgeMessage('api:fs/home');
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
+  const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
+  if (fsRoute) return fsRoute;
 
   if (pathname.startsWith('/api/vscode/pick-files')) {
     const data = await sendBridgeMessage('api:files/pick');
@@ -948,8 +935,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname.startsWith('/api/config/reload')) {
-    await sendBridgeMessage('api:config/reload');
-    return new Response(JSON.stringify({ restarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const result = await sendBridgeMessage<{ restarted: boolean }>('api:config/reload');
+    return jsonResponse(result, result.restarted ? 200 : 503);
   }
 
   if (pathname === '/api/config/plugins' && method === 'GET') {
@@ -1105,11 +1092,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname === '/api/opencode/health' && method === 'GET') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    return new Response(JSON.stringify({ healthy: connectionStatus === 'connected' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return jsonResponse(await sendBridgeMessageWithOptions('api:opencode/health', undefined, { signal: signal ?? undefined }));
   }
 
   if (pathname === '/api/opencode/compatibility' && method === 'GET') {
@@ -1705,30 +1689,7 @@ onCommand('viewerStateChanged', (payload) => {
 const readyNotificationCooldowns = new Map<string, number>();
 const errorNotificationCooldowns = new Map<string, number>();
 const READY_NOTIFICATION_COOLDOWN_MS = 5000;
-const DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH = 250;
 let notificationSettingsSyncPromise: Promise<void> | null = null;
-
-const normalizeNotificationPlainText = (text: string): string => text
-  .replace(/```[\s\S]*?```/g, ' ')
-  .replace(/`([^`]*)`/g, '$1')
-  .replace(/^[\t ]*[-*+]\s+/gm, '')
-  .replace(/^#{1,6}\s+/gm, '')
-  .replace(/\*\*(.*?)\*\*/g, '$1')
-  .replace(/__(.*?)__/g, '$1')
-  .replace(/\*(.*?)\*/g, '$1')
-  .replace(/_(.*?)_/g, '$1')
-  .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
-  .replace(/\s*\n\s*/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-
-const truncateNotificationText = (text: string, maxLength: number): string => (
-  text.length <= maxLength ? text : `${text.slice(0, maxLength)}...`
-);
-
-const resolvePositiveNotificationNumber = (value: unknown, fallback: number): number => (
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
-);
 
 const ensureNotificationSettingsSynced = async () => {
   if (!notificationSettingsSyncPromise) {
@@ -1740,14 +1701,6 @@ const ensureNotificationSettingsSynced = async () => {
       });
   }
   await notificationSettingsSyncPromise;
-};
-
-const prepareNotificationLastMessage = (
-  message: string,
-  settings: { maxLastMessageLength: number },
-): string => {
-  const maxLength = resolvePositiveNotificationNumber(settings.maxLastMessageLength, DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH);
-  return truncateNotificationText(normalizeNotificationPlainText(message), maxLength);
 };
 
 const resolveTemplate = (template: string, variables: Record<string, string>): string => (

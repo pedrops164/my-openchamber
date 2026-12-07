@@ -45,6 +45,11 @@ belong to `../DOCUMENTATION.md`.
   file that enables enterprise mode. Policy polling rewrites managed config
   when its effective value changes, including when the policy file first
   appears.
+- The policy's agent limits (`permissionModes`, `permissionDefaultMode`,
+  `workflows`) apply at every read through `withAgentPolicy`, over the stored
+  settings, which stay untouched so lifting the policy restores the user's
+  choices. They come from the file only, with or without enterprise mode; a
+  broken file allows Ask only, defaults to Ask and turns workflows off.
 - Provider-route matching retains case folding, duplicate separators, escapes,
   MCP OAuth exceptions and refusal of ambiguous paths. MCP integration ids
   contain 16 hexadecimal digits. Credential creation is refused in enterprise
@@ -163,6 +168,17 @@ accepts both formats.
 scripts in pnpm 10+. Update commands approve the existing `msgpackr-extract` and
 `node-pty` builds only from 10.4 onward, because earlier releases reject
 `--allow-build`.
+
+### Why Linux npm checks the containing directories
+
+npm moves aside the old package and its executable link before replacing
+them. Write and search access are needed on the scope directory and the
+global bin directory even when the package files themselves are readable.
+If npm has bin linking disabled and there is no old link, it can leave the
+bin directory alone.
+The CLI and web route check those directories before their update can stop
+the server. Unresolved directories are left to npm; only an access denial
+triggers the permission guidance.
 
 ### Why DO_NOT_TRACK drops the install ID and keeps the update check
 

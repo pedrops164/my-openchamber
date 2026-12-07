@@ -443,10 +443,6 @@
     "showReasoningTraces": {
       "scope": "profile"
     },
-    "streamingAutoFollowEnabled": {
-      "scope": "profile",
-      "perSurface": true
-    },
     "collapsibleThinkingBlocks": {
       "scope": "profile"
     },
@@ -491,9 +487,6 @@
       "scope": "profile"
     },
     "showToolFileIcons": {
-      "scope": "profile"
-    },
-    "showLiveActivityPreview": {
       "scope": "profile"
     },
     "codeBlockLineWrap": {
@@ -1049,6 +1042,10 @@
       "local": true
     },
     "gitSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "workflowsSidebarWidth": {
       "scope": "device",
       "local": true
     },

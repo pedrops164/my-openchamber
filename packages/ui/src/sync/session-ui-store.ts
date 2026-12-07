@@ -2,6 +2,7 @@
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { readEffortRevision, rememberEffort } from "@/lib/modelEfforts"
 import { draftSessionMetadata } from "./draft-session-metadata"
+import { promptParts } from "./lead-return"
 import { create } from "zustand"
 import { type Metadata, type Part, type Session, type TextPart } from "@/lib/opencode/model"
 import type { AttachedFile, SessionWorktreeAttachment } from "@/stores/types/sessionTypes"
@@ -588,7 +589,7 @@ const resolveSessionDirectory = (
 
 const activateConfigForDirectory = async (
   directory: string | null | undefined,
-  options?: { preserveManualModel?: boolean },
+  options?: { preserveManualModel?: boolean; keepSelection?: boolean },
 ): Promise<void> => {
   await useConfigStore.getState().activateDirectory(normalizePath(directory), options)
 }
@@ -2067,17 +2068,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         ready: knowledgeSync,
         beforeSend: options?.progress?.requestLeaving,
         onMessageMinted: options?.progress?.messageMinted,
-        additionalParts: additionalParts?.map((p) => ({
-          text: p.text,
-          synthetic: p.synthetic,
-          metadata: p.metadata,
-          files: p.attachments?.map((a) => ({
-            type: "file" as const,
-            mime: a.mimeType,
-            url: a.dataUrl,
-            filename: attachmentWireName(a),
-          })),
-        })),
+        additionalParts: promptParts(additionalParts, inputMode === "shell" ? null : targetSessionId, currentSessionDirectory, Date.now()),
       }).catch((error) => {
         const selection = useSelectionStore.getState()
         if (carriedPick && selection.getSessionAgentPick(carriedPick.sessionId) === null
@@ -2387,9 +2378,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
   setSessionDirectory: (sessionId, directory) => {
     const normalized = normalizePath(directory)
-    if (sessionId === guessedSelectionSessionId) {
-      guessedSelectionSessionId = null
-    }
+    if (sessionId === guessedSelectionSessionId) guessedSelectionSessionId = null
     if (sessionId === get().currentSessionId) {
       if (normalized && !isSessionAdmitted(normalized) && !nestedLineageProject(sessionId, normalized)) {
         get().setCurrentSession(null)
@@ -2400,9 +2389,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       set({ currentSessionDirectory: normalized })
       setActiveSession(normalized ?? "", sessionId)
       writeRuntimeSessionMemory(runtimeMemoryKey(), { sessionId, directory: normalized })
-      if (moved && normalized && !useConfigStore.getState().providersLoaded) {
+      persistLastActiveSession(runtimeMemoryKey(), { sessionId, directory: normalized })
+      if (moved && normalized && (isSessionAdmitted(normalized) || !useConfigStore.getState().providersLoaded)) {
+        void activateConfigForDirectory(normalized, { keepSelection: true })
         useDirectoryStore.getState().setDirectory(normalized, { showOverlay: false })
-        opencodeClient.setDirectory(normalized)
       }
     }
   },

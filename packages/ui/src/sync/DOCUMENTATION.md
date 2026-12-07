@@ -390,7 +390,16 @@ folds into the completed compaction that carries its exact settlement
 it settles, so an empty native summary matches and two compactions with the
 same summary do not; a page's record takes the place of an event-derived copy
 left when the started event was missed; and a running compaction that started
-after the ended event was emitted is never the one it settles. A delta replaces the session's message
+after the ended event was emitted is never the one it settles. A failed event
+converges the same way, with one more condition. A failure has no summary, and
+two attempts can fail with the same reason, error, cost and tokens, so a failed
+event or copy also has to belong to that attempt: the record started no later
+than the failure, and the transcript holds no record created between the two.
+A failure this client never saw start, after other records, keeps its own card
+until a page returns its record. An older page never folds a failed compaction
+the transcript already holds: there that compaction can be a stored record,
+whose time is the attempt's start, so nothing lies between it and an identical
+attempt that ran right before it, and folding would drop a real card. A delta replaces the session's message
 array, so it clones the `message` slice like `message.updated` does. The
 timeline notice shows the summary as it grows (open while it streams only when
 "Expand reasoning while it streams" is on) and collapses it behind a toggle
@@ -533,6 +542,15 @@ revert. `revert-outcome.ts` warns that the files stayed as they were when that
 answer lists no restored file and a reverted turn has no snapshot; a revert that
 restored files, or whose turns all have snapshots and edited nothing, stays silent
 about files.
+
+OpenCode's restore deletes a file a reverted turn created and keeps the folder it
+was in, and it never touches a folder made without files or the ignored files a
+turn wrote. After each stage, in the session and in each descendant it cascades
+to, `revert-stage.ts` sends the staged revert's `deleted` paths and each reverted
+turn's span (its prompt to its last reply, open for a turn the revert stopped) to
+`POST /api/fs/reverted-folders/remove`, which removes the folders the turns made
+(`packages/web/server/lib/fs`). A failed request is logged and
+leaves the folders; the revert stands.
 
 ### Why the reverted turns are read again from OpenCode
 
@@ -764,6 +782,23 @@ The local (VS Code) message queue is keyed by directory as well, and
 `relocateSession` moves the session's queued messages and their in-flight
 marks to the destination key (`followSessionMove`). The server-owned queue is
 rekeyed by the server and arrives as a broadcast.
+
+### Why the app's directory follows a moved session
+
+When the open session moves to an admitted folder, `setSessionDirectory`
+switches the app's directory to the destination and activates its catalog with
+the composer's model, effort and agent carried over (`keepSelection`). A
+destination not admitted yet is opened through admission instead; one that
+waits for nested-repository trust is followed only while no model list has
+loaded, as before. Leaving the app in the
+source folder whenever its model list had loaded was the earlier rule, chosen
+so the session kept its model: the app then kept reading a folder no session
+used, saved it as the directory to restore, and the next launch started
+OpenCode and its local MCP servers there (#7951). Switching the directory
+without carrying the selection was rejected: a destination last used with
+another model showed that model for the moved session. Checking the stored
+directory at launch was tried in #7958 and dropped, because the app reads from
+the stored folder before any answer arrives.
 
 ### Why admission reacts to moves and not to the session list
 
@@ -1369,11 +1404,9 @@ Pending permissions and forms get the same treatment in `global-blocking-request
 
 The host owns waiting pages directly, so its complete `pending` map is authoritative for its own page waits. `readHostBlockingRequestsSnapshot` clears pages omitted from that map and overlays page events received during the read, including a settlement whose ask never reached this client. Otherwise a delayed snapshot can resurrect an answered page, and a lost settlement leaves a question badge indefinitely. Observers live only for the read and runtime reset invalidates them. Unchanged entries keep their references. Failed reads and hosts that omit `pending` clear nothing; isolated-space page waits belong to their own server and are left untouched. Forms and permissions remain additive because their host map only forwards OpenCode events and can itself miss a settlement.
 
-A `permission.asked` in a session whose permission mode answers without the user (`auto`, or `safety` while a classification provider can run) is held back in `handleEvent`: no card, no row badge, no toast, and no entry in the cross-directory blocking-request index (which feeds collapsed rows, the tray and run overviews), so a request the server accepts never flashes on screen. The replay for the user applies global effects, which adds it to the index then. The host seed is not filtered this way: a page loaded while the server is still classifying a request can show it until the server answers. The server reports a request it did not answer (the safety net held it, Jev failed, or the reply failed) as `openchamber.permission-left-for-user`; the held-back event is then replayed as an `ask` request, stored and announced, in a directory with or without a store. `permission.replied` drops a held-back request. A report that arrives before its request is remembered (bounded), and that request is shown at once. VS Code never holds back: its extension host answers in the webview. A request held back while the client disconnects reaches the store through reconnect reconciliation, which does not consult the mode.
+A `permission.asked` is a request that waits for the user in every mode: OpenCode's `permission.evaluate` hook settles Safety and Auto before a request exists (`packages/web/server/lib/permission-auto-accept/DOCUMENTATION.md`), so `handleEvent` stores, counts and announces every request at once.
 
-Holding back is only safe while the client hears both the modes and the reports. The main event stream carries them only over the WebSocket; over SSE it is OpenCode's own stream. So the server also sends `openchamber:permission-auto-accept.updated` and `.left-for-user` on the control stream, which every web, desktop and mobile window keeps open, and `subscribePermissionPolicySync` (`permission-mode-sync.ts`) feeds them into `handleEvent`. Over the WebSocket each arrives twice; a second policy of the same revision and a second report for a request already shown change nothing. Each connection of the control stream reads the modes again, the host's (`usePermissionStore.hydrate`) and each known space's (`refreshSpaceModes`): a mode changed in another window while this one was cut off was never announced to it, and a stale `auto` would hide every request of that session for the life of the window. The host's `openchamber:space-permission-stream` announcement re-reads that space's modes from the control stream too.
-
-The other announcements the server sends the same way take the control stream too (`subscribeControlStreamSync` in `control-stream-sync.ts`): a page waiting for an answer (`openchamber:page-waiting`, `page-settled`), a pending recap (`session-assist`), a workflow run (`workflow-run`, `-removed`) and an archive (`session-archived`). The first three kinds have the control stream as their only reader, and `handleEvent` drops the WebSocket copy: each switches something on and off or replaces a run summary without a revision, so two copies interleaved between the streams could put an older state over a newer one, and a waiting page raises a toast. An archive arrives as a `session.patched` the pipeline cannot tell apart, so it is applied from both streams; the same patch twice changes nothing. Each connection of the control stream reads the shown runs again (`reloadLoaded`) and the host's snapshot (`seedGlobalSessionStatusFromHost`), which settles a page whose end fell into the gap. `openchamber:session-metadata` is left to the WebSocket: the server writes metadata into OpenCode, whose own `session.metadata.updated` reaches every transport.
+Some announcements the server sends take the control stream too (`subscribeControlStreamSync` in `control-stream-sync.ts`): a page waiting for an answer (`openchamber:page-waiting`, `page-settled`), a pending recap (`session-assist`), a workflow run (`workflow-run`, `-removed`) and an archive (`session-archived`). The first three kinds have the control stream as their only reader, and `handleEvent` drops the WebSocket copy: each switches something on and off or replaces a run summary without a revision, so two copies interleaved between the streams could put an older state over a newer one, and a waiting page raises a toast. An archive arrives as a `session.patched` the pipeline cannot tell apart, so it is applied from both streams; the same patch twice changes nothing. Each connection of the control stream reads the shown runs again (`reloadLoaded`) and the host's snapshot (`seedGlobalSessionStatusFromHost`), which settles a page whose end fell into the gap. `openchamber:session-metadata` is left to the WebSocket: the server writes metadata into OpenCode, whose own `session.metadata.updated` reaches every transport.
 
 In-app permission and form toasts for a directory without a store are shown from `handleEvent` directly, except in VS Code, whose extension host owns the auto-accept path. VS Code's `/api/sessions/status` shim reports no pending requests.
 
@@ -1459,6 +1492,10 @@ A child session reaches the client in its own `session.created`, with `parentID`
 
 A resync reports failure when its active-session snapshot is null, a session record cannot be fetched, the message loader reports a tail-load error, or a form or permission read fails. Successful parts still reconcile and failed parts retain their previous data. `resyncBlockingRequestsForDirectory` returns whether both requested lists succeeded; callers that only need its best-effort updates may ignore the result. Stream-reconnect recovery bypasses the watchdog delay, so a restored stream can repair state immediately. The watchdog's own stale-stream check is different: its reconnect-and-resync attempt waits out the stale-resync delay, while transport-level reconnects and gap recovery stay ungated.
 
+### Why a permission reply wins over an in-flight recovery list
+
+A resume or reconnect can read the pending list before another client answers, then receive the older list after the live reply closed the card. Recovery observes replies in its directory store until it applies the list, even when a reply had no card to remove. It drops only the matching session and request, then forgets the observations so a later read or a new ask can bring a genuinely pending request. In VS Code this also keeps already answered entries out of the list's auto-accept pass and prevents a reply received during that pass from showing a card.
+
 Discovery keeps the session-page helper's existing 3 attempts, with waits of 500 and 1,000 ms. An exhausted page starts the outer delay, and a complete empty list clears it. This preserves brief-error recovery within one attempt while pacing repeated failures of the whole discovery. Disposal, loss of recovery candidates, and a new SDK clear both mechanisms' delays. Late discovery completions from an obsolete watchdog or directory store publish nothing.
 
 Visible sidebar change-request discovery is separate from child-store bootstrap demand. Worktree topology supplies directory ownership only. The sidebar acquires at most 50 unique demanded directories through the shared [repository binding owner](../lib/source-control/DOCUMENTATION.md), with cold reads behind the background-network gate, then asks the provider-neutral status store for one-shot status under each binding's primary provider account and revision. Binding publications refresh only the affected directory's status demand. Connected accounts outside the binding do not add requests. Hiding the sidebar or collapsing a project removes that demand; missing, unsupported, and failed binding reads issue no status request. A provider association must have ready endpoint authority; aggregate `needs-attention` on an unrelated provider or transport does not suppress it.
@@ -1470,7 +1507,7 @@ Of the event pipeline's callbacks, `onDisconnect` marks the connection state (`u
 
 Imperative cross-directory session lookups use the cached ID index from `getAllSyncSessionMap()`. The index is rebuilt only when a child store's `state.session` reference changes; permission lineage checks must reuse it instead of rebuilding a full session map per call.
 
-VS Code does not run the server permission-auto-accept runtime. The extension host persists and broadcasts authoritative policy, while its foreground UI runtime resolves missing child-session lineage through the OpenCode API before deciding whether to suppress and answer a `permission.asked` event. Once policy is enabled, a live `permission.asked` event sends the directory-scoped `permission.reply` immediately and does not block on a permission-state preflight request. Enabling the policy treats permission cards already present in the directory store the same way and replies immediately, then reconciles the server's pending list by replying to listed requests directly without a permission-state preflight: `permission.list` is served by the V1 pending map while the state check reads the separate V2 map, so a preflight "resolved" verdict cannot prove a listed request settled. Reconnect/bootstrap reconciles pending requests in the session directory the same way, including requests inherited by child sessions. Unknown lineage and exhausted reply retries fail closed and leave the request available for manual action. Every webview of every VS Code window on the same server answers the same request, so all but the first reply come back not-found: that answer is final and counts as handled, with no retry, no notification and no replayed card. Only the webview's own successful reply is remembered for deduplication, because a client may raise a new request under an ID another window just settled. A later `permission.replied` event invalidates any older deferred ask so the async policy check cannot resurrect a resolved request. With every OpenChamber webview closed or suspended no responder runs; this is an intentional VS Code limitation. Other runtimes remain fully server-owned.
+VS Code does not run the OpenChamber server or its permission hook. The extension host persists and broadcasts authoritative policy, while its foreground UI runtime resolves missing child-session lineage through the OpenCode API before deciding whether to suppress and answer a `permission.asked` event. Once policy is enabled, a live `permission.asked` event sends the directory-scoped `permission.reply` immediately and does not block on a permission-state preflight request. Enabling the policy treats permission cards already present in the directory store the same way and replies immediately, then reconciles the server's pending list by replying to listed requests directly without a permission-state preflight: `permission.list` is served by the V1 pending map while the state check reads the separate V2 map, so a preflight "resolved" verdict cannot prove a listed request settled. Reconnect/bootstrap reconciles pending requests in the session directory the same way, including requests inherited by child sessions. Unknown lineage and exhausted reply retries fail closed and leave the request available for manual action. Every webview of every VS Code window on the same server answers the same request, so all but the first reply come back not-found: that answer is final and counts as handled, with no retry, no notification and no replayed card. Only the webview's own successful reply is remembered for deduplication, because a client may raise a new request under an ID another window just settled. A later `permission.replied` event invalidates any older deferred ask so the async policy check cannot resurrect a resolved request. With every OpenChamber webview closed or suspended no responder runs; this is an intentional VS Code limitation. Other runtimes remain fully server-owned.
 
 ### Why child discovery lists each live parent's children
 
@@ -1814,7 +1851,7 @@ Examples of global-store updates performed in `session-actions.ts`:
 - `shareSession()` / `unshareSession()` -> `upsertSession(result.data)`
 - `archiveSession()` / `archiveSessions()` -> hide the rows at once (`hideSessionsUntilSettled`), wait for server confirmation, then upsert each archived session; a refused archive shows the rows again
 - `unarchiveSession()` / `unarchiveSessions()` -> wait for server confirmation, then upsert each restored session. Restoring a top-level session brings its archived subsessions back with it. A subsession under an archived or unknown parent comes back only with that parent, and its id alone fails. A subsession archived on its own while its parent stays active restores alone and brings its own archived subsessions; `isRestorableOnItsOwn` (`session-restore-rule.ts`) is the one rule, shared with the Archive page and the chat header's session menu. `undo` still puts back exactly what an archive just moved, where it was: a rollback of a worktree removal that failed must not carry sessions out of a worktree whose folder is gone.
-- `deleteSession()` / `deleteSessions()` -> hide the rows at once, wait for server confirmation or `404`, then remove the session and its persisted state; `deleteSessions` runs four deletes at a time and a refused one shows its row again
+- `deleteSession()` / `deleteSessions()` -> hide the rows at once, wait for server confirmation or `404`, then remove the session and its persisted state; `deleteSessions` runs four deletes at a time and a refused one shows its row again. While any archive or delete is unconfirmed, the sidebar's session list is `aria-busy`: a reload before the server answers shows the session again
 - `setSessionWorkState()` (Track / Done) -> writes the new work state into the shown record at once (`showSessionMetadata`) and takes it back when the server refuses it
 
 ### Why row actions show before the server answers and how they go back
@@ -2076,7 +2113,7 @@ Keep this in sync with `handleDirectoryEvent` in `sync-context.tsx`:
 | `vcs.branch.updated` | (none — mutates `draft.vcs` directly) |
 | `permission.asked/replied` | `permission` |
 | `form.created/settled` | `form` |
-| `openchamber.notification`, `openchamber.permission-auto-accept`, `openchamber.permission-left-for-user` | (none — side effects only) |
+| `openchamber.notification` | (none — side effects only) |
 | `openchamber.page-waiting/settled`, `openchamber.session-assist`, `openchamber.workflow-run`, `openchamber.workflow-run-removed` | (none: dropped here; `applyControlStreamOnlyEvent` applies the control stream's copy) |
 
 These are `SyncEvent`s from `packages/ui/src/lib/opencode/events.ts`, not OpenCode wire events: the event pipeline translates every OpenCode 2.x wire event (`session.text.delta`, `session.tool.called`, `session.step.ended`, ...) into this vocabulary before coalescing. Wire-level knowledge lives only in that translator; the reducer applies patches and tool-state transitions against the store.

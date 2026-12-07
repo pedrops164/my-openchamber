@@ -150,7 +150,11 @@ unchanged; raw global session records remain available for cleanup.
 - `managed-opencode-process.ts` and `opencode.ts`
   - The process handle and shared registry entry exist from spawn, before readiness. Startup timeout, malformed output, and cancellation terminate the child before the attempt settles. Registry removal follows confirmed termination. Startup diagnostics retain a bounded output tail; ready processes keep draining both streams.
   - Manager operations run in order. Stop cancels in-flight readiness/health probes and invalidates older queued starts/restarts. A later explicit start can run after stop. Startup passes an explicit cwd to the child without changing the extension host's cwd.
+  - Restart reports success only when the manager is connected. A managed child that fails to start and an external server that does not answer both return failure.
   - Shutdown targets owned processes rather than whichever process happens to listen on a remembered port. External OpenCode receives no spawn or termination request.
+  - External connection status comes from an authenticated, bounded OpenCode info request at startup, on restart and when the webview asks for health. Only concurrent probes share an answer. A failed probe reports an outage; the next successful probe reopens the readiness gate so streams can reconnect. The managed process keeps its existing readiness checks.
+  - An external server without the v2 info route can still answer the legacy compatibility probe under the configured URL prefix. A reachable unsupported server keeps forwarding closed and shows the version requirement.
+  - An authentication refusal can refresh service-owned credentials within the same health deadline. Discovery checks the service origin before reading its password, and an explicit environment password always wins.
   - `bridge-git-process-runtime.test.ts` and `managed-opencode-process.test.ts` use real subprocesses for repeated deadlines, signal exits, stdin EOF, large stderr, deactivation, startup failure, and resistant descendants. The manager was also exercised in an isolated macOS VS Code 1.137.0 extension host with a controlled server fixture. Before the fix, two restarts left two orphaned tool processes beside the active server and its tool. After the fix, only the active pair remained, and stop removed it. The complete fixed scenario created eight processes across startup, restarts, and cancellation, with none surviving. Native Windows process-tree behavior remains unverified on the macOS test host.
 
 - `opencodeCliDiscovery.ts`
@@ -163,7 +167,7 @@ unchanged; raw global session records remain available for cleanup.
   - Preview and creation follow the [worktree path identity rule](../../web/server/lib/git/DOCUMENTATION.md#why-preview-and-creation-resolve-the-parent-after-creating-it), returning canonical paths. Workspace admission stays unchanged.
   - `api:git/diff` and `api:git/file-diff` classify the status path first through `gitPathDiff.ts`, matching the web server's diff routes. The host answers `{ kind: 'diff' | 'file-diff', ..., submodule }` or `{ kind: 'unavailable', reason: 'path_not_found' | 'nested_repository', message }`. Their bridge handlers were dead surface (DiffView is not mounted in VS Code) and are gone; `getGitDiff` remains on the host only for the SCM commit-message generator, and the gitPathDiff contract is covered by `gitPathDiff.test.ts`.
   - `api:git/status` rows carry a rename's or copy's source as `previousPath`, as the web server's status does: from the Git API change's `originalUri`, or from the source entry `git status -z` lists after the destination in the raw fallback. The Changes view that reads it is not mounted here; the field keeps the status contract the same on every runtime.
-  - Fetches the current tracked source branch once before worktree creation. Fetch failure falls back to the local branch and reports it to the shared UI.
+  - Fetches the current tracked source branch once before worktree creation, for at most 30 seconds, since an SSH agent that asks in a dialog holds Git until answered. Fetch failure or timeout falls back to the local branch and reports it to the shared UI. As on the web server, validation accepts a remote start branch whose remote-tracking ref exists locally and fetches it (with the same limit) only when it is missing, and upstream setup reads only local refs; asking the remote at those steps put a second approval dialog in front of every new worktree.
   - A new worktree first runs the project's start command, read from the running OpenCode through the web server's `lib/opencode/project-start-command.js` (wired in `extension.ts`), then the start command the request names.
   - Fast worktree creation reports bootstrap phases explicitly: `directory-created`, then `git-ready` after Git population/upstream work, and `setup-ready` after setup commands. Existing worktrees without tracked bootstrap state fall back to `ready`/`setup-ready`; shared webview consumers also accept legacy responses without `phase`.
   - A failed bootstrap keeps Git's message in `error`, except a branch name that clashes with an existing branch: like the web server, it is read from refs and recorded as `errorCode: 'BRANCH_NAME_CONFLICT'` with the server's fixed sentence, which the shared UI shows in the selected language.
@@ -459,8 +463,11 @@ and `PlanView`, which never mount here.
 Reachable filesystem routes: `api:fs:read` (attachments), `api:fs:search`
 (`useFileSearchStore` behind composer file mentions), `api:fs:list`,
 `api:fs:stat`, `api:fs:home` and `api:fs:mkdir` (empty-window Chats root
-bootstrap through `/api/fs/mkdir` in the webview), and `api:fs:reveal` (the
-session sidebar's export "Reveal" action).
+bootstrap through `/api/fs/mkdir` in the webview), `api:fs:reveal` (the
+session sidebar's export "Reveal" action), and `api:fs:reverted-folders:remove`
+(Revert from here and `/undo` remove the folders the revert emptied, through
+`/api/fs/reverted-folders/remove` in the webview and the web server's
+`reverted-folders.ts`).
 
 Maintenance: reviews, changelog entries, and parity claims consult this map;
 whoever mounts or unmounts a surface updates it in the same change.
@@ -660,7 +667,7 @@ record, applies the JSON Merge Patch (RFC 7386) and writes the result, and
 features sharing the `openchamber` namespace do not erase each other. An entry
 an older version left in `sessions-metadata.json` is laid over the record on
 reads and pushed to OpenCode on that session's next write, then dropped from
-the file; the web server sweeps the rest.
+the file.
 The extension serializes metadata writes per session. A conditional write
 compares the expected metadata within that queue and returns the current value
 on conflict. This queue does not serialize writes from another process.

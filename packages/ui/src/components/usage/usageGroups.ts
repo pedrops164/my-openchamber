@@ -2,7 +2,7 @@ import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { formatWindowLabel } from '@/lib/quota';
 import { useQuotaProviders, useQuotaStore } from '@/stores/useQuotaStore';
-import type { QuotaProviderId, UsageWindow } from '@/types';
+import type { ProviderResult, QuotaProviderId, UsageWindow } from '@/types';
 import { selectVisibleModelEntries } from './usageModelSelection';
 
 export type UsageLimitRow = {
@@ -12,7 +12,10 @@ export type UsageLimitRow = {
   window: UsageWindow;
 };
 
+type GroupReading = Pick<ProviderResult, 'usage' | 'ok' | 'error' | 'planLabel' | 'accountLabel'>;
+
 export type UsageProviderGroup = {
+  key: string;
   providerId: QuotaProviderId;
   providerName: string;
   planLabel?: string | null;
@@ -49,50 +52,60 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
         const result = resultsByProvider.get(providerMeta.id);
         return result?.configured === true || (!result && Boolean(refreshErrors[providerMeta.id]));
       })
-      .map((providerMeta) => {
+      .flatMap((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
-        const rows: UsageLimitRow[] = [];
-
-        for (const [label, window] of Object.entries(result?.usage?.windows ?? {})) {
-          rows.push({ key: `window-${label}`, label: formatWindowLabel(label), window });
-        }
-
-        const modelEntries = Object.entries(result?.usage?.models ?? {});
-        const providerSelectedModels = selectedQuotaModels[providerMeta.id] ?? [];
-        const visibleModelEntries = selectVisibleModelEntries(providerMeta.id, modelEntries, providerSelectedModels);
-        for (const [modelName, modelUsage] of visibleModelEntries) {
-          const entries = Object.entries(modelUsage.windows ?? {});
-          if (entries.length === 0) continue;
-          const [label, window] = entries[0];
-          rows.push({
-            key: `model-${modelName}-${label}`,
-            label: formatWindowLabel(label),
-            subtitle: modelName,
-            window,
-          });
-        }
-
         const refreshError = refreshErrors[providerMeta.id];
-        let status: string | null = null;
-        if (refreshError) {
-          status = result?.usage
-            ? t('header.services.usageRefreshFailedStale', { error: refreshError })
-            : refreshError;
-        } else if (!result?.ok && result?.error) {
-          status = result.error;
-        } else if (rows.length === 0) {
-          status = t('header.services.noRateLimitsReported');
-        }
+        const groupOf = (key: string, reading: GroupReading | undefined): UsageProviderGroup => {
+          const rows: UsageLimitRow[] = [];
 
-        return {
-          providerId: providerMeta.id,
-          providerName: providerMeta.name,
-          planLabel: result?.planLabel,
-          accountLabel: result?.accountLabel,
-          providers: providerMeta.providers ?? [],
-          rows,
-          status,
+          for (const [label, window] of Object.entries(reading?.usage?.windows ?? {})) {
+            rows.push({ key: `window-${label}`, label: formatWindowLabel(label), window });
+          }
+
+          const modelEntries = Object.entries(reading?.usage?.models ?? {});
+          const providerSelectedModels = selectedQuotaModels[providerMeta.id] ?? [];
+          const visibleModelEntries = selectVisibleModelEntries(providerMeta.id, modelEntries, providerSelectedModels);
+          for (const [modelName, modelUsage] of visibleModelEntries) {
+            const entries = Object.entries(modelUsage.windows ?? {});
+            if (entries.length === 0) continue;
+            const [label, window] = entries[0];
+            rows.push({
+              key: `model-${modelName}-${label}`,
+              label: formatWindowLabel(label),
+              subtitle: modelName,
+              window,
+            });
+          }
+
+          let status: string | null = null;
+          if (refreshError) {
+            status = reading?.usage
+              ? t('header.services.usageRefreshFailedStale', { error: refreshError })
+              : refreshError;
+          } else if (!reading?.ok && reading?.error) {
+            status = reading.error;
+          } else if (rows.length === 0) {
+            status = t('header.services.noRateLimitsReported');
+          }
+
+          return {
+            key,
+            providerId: providerMeta.id,
+            providerName: providerMeta.name,
+            planLabel: reading?.planLabel,
+            accountLabel: reading?.accountLabel,
+            providers: providerMeta.providers ?? [],
+            rows,
+            status,
+          };
         };
+
+        const accounts = result?.accounts ?? [];
+        if (accounts.length < 2) return [groupOf(providerMeta.id, result)];
+        return accounts.map((account) => groupOf(
+          `${providerMeta.id}:${account.key}`,
+          { ...account, accountLabel: account.label },
+        ));
       });
   }, [dropdownProviderIds, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);
 };

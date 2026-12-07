@@ -265,3 +265,45 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
     dom.restore();
   }
 });
+
+test('a provider that reports several accounts shows one group per account, each with its own reading', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const window5h = (usedPercent: number) => ({ windows: { '5h': {
+    usedPercent, remainingPercent: 100 - usedPercent, windowSeconds: 18000,
+    resetAfterSeconds: null, resetAt: null, resetAtFormatted: null, resetAfterFormatted: null,
+  } } });
+  const claude: ProviderResult = {
+    providerId: 'claude', providerName: 'Claude', configured: true, ok: true, fetchedAt: 1,
+    usage: window5h(31), accountLabel: 'team@example.com',
+    accounts: [
+      { key: 'a', label: 'team@example.com', ok: true, usage: window5h(31), planLabel: 'team' },
+      { key: 'b', label: 'me@example.com', ok: true, usage: window5h(64), planLabel: 'max' },
+      { key: 'c', label: '~/.claude-old', ok: false, usage: null, error: 'Claude session expired.' },
+    ],
+  };
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ providers: ['claude'] }));
+  try {
+    useUIStore.setState({ workStatusExpandedSections: {} });
+    useQuotaStore.setState({ dropdownProviderIds: ['claude'], results: [claude], displayMode: 'usage' });
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} /></I18nProvider>));
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-work-status-heading] button[aria-expanded]')?.click());
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('team@example.com');
+    expect(text).toContain('me@example.com');
+    expect(text).toContain('31%');
+    expect(text).toContain('64%');
+    expect(text).toContain('~/.claude-oldClaude session expired.');
+    const bodies = new Set(Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
+      .map((button) => button.getAttribute('aria-controls')));
+    expect(bodies.size).toBe(2);
+  } finally {
+    network.mockRestore();
+    useQuotaStore.setState(previousQuota, true);
+    useUIStore.setState(previousUI, true);
+    await close();
+  }
+});

@@ -20,6 +20,7 @@ const group = (
   rows: Array<{ key: string; label: string; subtitle?: string; seconds: number | null; used?: number | null; valueLabel?: string }>,
   providers: string[] = [],
 ): UsageProviderGroup => ({
+  key: providerId,
   providerId: providerId as UsageProviderGroup['providerId'],
   providerName: providerId,
   providers,

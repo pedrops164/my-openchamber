@@ -6,12 +6,19 @@ const connected = vi.fn();
 
 vi.mock('../../../opencode/auth.js', () => ({ readOpenCodeCredentials: async () => ({}) }));
 vi.mock('./auth.js', () => ({
-  findClaudeCredential: () => credential(),
+  findClaudeCredential: (_auth, selected) => credential(selected),
   isClaudeConnected: () => connected(),
   readClaudeCredentialContext: () => context(),
 }));
+const homes = vi.fn();
 
 import { fetchQuota, isConfigured, resetClaudeQuotaCache } from './index.js';
+import { configureClaudeAgentHomes } from './homes.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+configureClaudeAgentHomes(() => homes());
 
 const CREDENTIAL = {
   accessToken: 'access-a',
@@ -54,6 +61,7 @@ beforeEach(() => {
   credential.mockReturnValue(CREDENTIAL);
   context.mockReturnValue({ configDir: null, error: null });
   connected.mockReturnValue(true);
+  homes.mockReturnValue([]);
 });
 
 afterEach(() => {
@@ -97,6 +105,83 @@ describe('Claude quota provider', () => {
     expect(result.ok).toBe(true);
     expect(result.planLabel).toBe('max');
     expect(result.usage.windows['5h'].usedPercent).toBe(5);
+  });
+
+  it('reads every Claude Agent home separately and lists one account per home', async () => {
+    homes.mockReturnValue(['/home/team', '/home/personal']);
+    credential.mockImplementation((selected) => ({
+      ...CREDENTIAL,
+      accessToken: `access-${selected.configDir}`,
+      planLabel: selected.configDir === '/home/team' ? 'team' : 'max',
+    }));
+    const fetchMock = vi.fn((_url, init) => Promise.resolve(jsonResponse({
+      limits: [{ kind: 'session', percent: init.headers.Authorization.includes('team') ? 30 : 70, scope: null }],
+    })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(isConfigured({})).toBe(true);
+    const result = await fetchQuota();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ ok: true, configured: true, planLabel: 'team', accountLabel: '/home/team' });
+    expect(result.accounts.map((account) => [account.label, account.planLabel, account.usage.windows['5h'].usedPercent]))
+      .toEqual([['/home/team', 'team', 30], ['/home/personal', 'max', 70]]);
+    expect(new Set(result.accounts.map((account) => account.key)).size).toBe(2);
+  });
+
+  it('keeps each home to its own reading when one is expired or rate limited', async () => {
+    homes.mockReturnValue(['/home/team', '/home/personal']);
+    credential.mockImplementation((selected) => ({
+      ...CREDENTIAL,
+      accessToken: `access-${selected.configDir}`,
+      expiresAt: selected.configDir === '/home/personal' ? Date.now() - 1000 : CREDENTIAL.expiresAt,
+    }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(PAYLOAD))
+      .mockResolvedValueOnce(errorResponse(429));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await fetchQuota();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(first.accounts.map((account) => account.ok)).toEqual([true, false]);
+    expect(first.accounts[1].error).toContain('expired');
+
+    const second = await fetchQuota();
+    expect(second.accounts[0]).toMatchObject({ ok: true });
+    expect(second.accounts[0].usage.windows['5h'].usedPercent).toBe(5);
+    expect(second.accounts[1].usage).toBeNull();
+  });
+
+  it('reads the default Claude home the way Claude Code does, and names its account from ~/.claude.json', async () => {
+    const userHome = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-homes-'));
+    fs.writeFileSync(path.join(userHome, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'me@example.com' } }));
+    fs.mkdirSync(path.join(userHome, '.claude-team'));
+    fs.writeFileSync(path.join(userHome, '.claude-team', '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'team@example.com' } }));
+    vi.stubEnv('HOME', userHome);
+    try {
+      homes.mockReturnValue([path.join(userHome, '.claude-team'), path.join(userHome, '.claude')]);
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(PAYLOAD)));
+
+      const result = await fetchQuota();
+
+      expect(credential).toHaveBeenCalledWith({ configDir: null, error: null });
+      expect(result.accounts.map((account) => account.label)).toEqual(['team@example.com', 'me@example.com']);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(userHome, { recursive: true, force: true });
+    }
+  });
+
+  it('lists no accounts for a single Claude Agent home and reads that home, not the default one', async () => {
+    homes.mockReturnValue(['/home/only']);
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(PAYLOAD));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await fetchQuota();
+
+    expect(credential).toHaveBeenCalledWith({ configDir: '/home/only', error: null });
+    expect(result.ok).toBe(true);
+    expect(result.accounts).toBeUndefined();
   });
 
   it('keeps a selected but unavailable home visible without showing another account', async () => {

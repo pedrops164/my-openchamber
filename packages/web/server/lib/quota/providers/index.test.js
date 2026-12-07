@@ -10,12 +10,14 @@ vi.mock('../../opencode/auth.js', () => ({ readOpenCodeCredentials }));
 
 import { resetClaudeQuotaCache } from './claude/index.js';
 import { configureClaudeCredentialEnvironment } from './claude/auth.js';
+import { configureClaudeAgentHomes } from './claude/homes.js';
 import { fetchQuotaForProvider, listConfiguredQuotaProviders } from './index.js';
 
 describe('quota provider registry', () => {
   beforeEach(() => {
     readOpenCodeCredentials.mockReset();
     readOpenCodeCredentials.mockResolvedValue(CLAUDE_AGENT);
+    configureClaudeAgentHomes(() => []);
   });
 
   afterEach(() => {

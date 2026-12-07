@@ -96,4 +96,14 @@ export interface ProviderResult {
   selection?: string;
   usage: ProviderUsage | null;
   fetchedAt: number;
+  accounts?: ProviderAccountReading[];
+}
+
+export interface ProviderAccountReading {
+  key: string;
+  label: string;
+  ok: boolean;
+  usage: ProviderUsage | null;
+  error?: string;
+  planLabel?: string | null;
 }

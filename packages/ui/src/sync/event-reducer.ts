@@ -772,8 +772,9 @@ function trimSessions(draft: State) {
   if (draft.session.length <= draft.limit) return
   const isBlocking = (sessionID: string) =>
     (draft.permission[sessionID]?.length ?? 0) > 0 || (draft.form[sessionID]?.length ?? 0) > 0
+  const isLoaded = (sessionID: string) => draft.message[sessionID] !== undefined
   const trimmable = draft.session
-    .filter((session) => !isBlocking(session.id))
+    .filter((session) => !isBlocking(session.id) && !isLoaded(session.id))
     .sort((a, b) => a.time.created - b.time.created)
   const excess = trimmable.length - draft.limit
   if (excess <= 0) return

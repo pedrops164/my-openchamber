@@ -397,7 +397,7 @@ A ready event that arrives while the page is hidden waits for the first visible 
 
 The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
 
-Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections.
+Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. When children are windowed (`sync/DOCUMENTATION.md`, *Child sessions on demand*) the server's child index counts as a source too: a parent the window does not hold, such as an archived run whose workflow agents stay active, is still a parent while the index lists it, and until the list load has decided windowing and the index has loaded, a held child of an unknown parent is no root either (`nestedSessionIds` in `list/sessionCollection.ts`, `isChildPlacementPending`). That wait ends when the index read has used up its retries, so an index that stays unavailable gives such a child the missing-parent fallback instead of hiding it until the next list load. Before that, the agents of a run archived while another project was open showed as top-level rows, through every reload, because no list carries an archived child. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections.
 
 ### Why hiding spawned sessions keeps them in the tree
 
@@ -468,6 +468,9 @@ one session the user may want to open.
   working through `parentID`, as a subagent does; the workers themselves sit
   in the row's subtree. A separate running/finished counter was removed: its
   spinner icon read as a reload button and repeated what the row already shows.
+  What says a row has workers under it is its chevron, drawn at rest on a
+  one-line row and on a detailed one (see "Why a detailed row's chevron shows
+  at rest").
 - **Take over.** Only the session's menu (Take over) or its worktree's menu
   (Take over the agent's sessions, for every worker living in that worktree)
   hands a worker to the user. Opening it or writing in it changes nothing.
@@ -492,8 +495,9 @@ one session the user may want to open.
 
 A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
-a direction through its own workers. Its one mark is an agent's head
-branching to three sessions (`lead`) in the one-line row's chevron slot, the way the worktree icon
+a direction through its own workers. Its one mark is its face, one of 24 bots
+(`lead-bot-*`, `lib/leadAvatar.ts`, drawn by `LeadAvatarIcon`) in a color, in
+the one-line row's chevron slot, the way the worktree icon
 sits in a group header: the title starts where every row's title starts, and
 with workers under it the mark gives way to the chevron on hover or focus
 (`SessionLeadSlot`); on touch the mark stays and a tap on it still toggles.
@@ -501,8 +505,62 @@ Two-line rows show the mark on the first line right before the title
 (`titleMark` of `SessionTimelineRowBody`), as the session tab does, and moves
 the title's hover mask in by its width (`--oc-actions-inset`). The
 phone's row (`MobileSessionRow`) puts it right before the title too, in its
-one-line and detailed layouts alike.
-The row's states are any session's: no count of workers. A lead starts from
+one-line and detailed layouts alike. A worktree's or space's work row with a
+lead in it shows that lead's face right before its title the same way, keeping
+the worktree icon in its slot, because a folded work row hides the lead's own
+row; a click on the work row opens the lead, and the row's menu has the
+lead's Appearance.
+The row's states are any session's: no count of workers. The face's color
+is the lead's identity, never a state: the row's state marks (running,
+unread, waiting on you, failed) keep their own slots and colors and never
+tint the face, and a face color never stands in for one. The generic `lead`
+icon stays where no particular lead is meant: New lead, the Make lead toggle,
+Hand to a lead's own trigger, the digest track waiting on its lead.
+
+- Without a pick the face is derived from `lead.at`, the time of the mark
+  (`derivedLeadAvatar`): the same lead shows the same face on every client,
+  with no write.
+- `lead.avatar = { icon, color }` is stored only when the user picks in
+  Appearance, always whole. `color` is `none` for the muted default; a
+  missing color also reads as none. A stored bot this build does not know
+  falls back to the derived bot and keeps the stored color.
+- A color is a theme token stored by key, or a hex the user chose by hand;
+  random colors are theme tokens only. The keys are `keyword`, `string`,
+  `number`, `function`, `type` (`LEAD_COLOR_KEYS`), painted as
+  `var(--syntax-<key>)`; a hex paints as itself and does not follow the theme.
+  Any other stored value falls back to the derived key. `variable` stays out:
+  most themes draw it close to the foreground.
+- Turning a lead back into an ordinary session drops `lead` whole, so making
+  it a lead again starts from a new mark time and a new face.
+
+Appearance in a lead's session menu (desktop, header tab, phone) opens the
+picker (`components/session/LeadAppearance.tsx`): the project Appearance color
+field with the theme colors as its presets (none, the five swatches, a custom
+color), a grid of the 24 bots and Shuffle. Its hex field is always shown
+there, so picking a custom color does not change the popover's height. On
+desktop it is a popover beside the session it edits (`leadAppearanceRequest.ts`):
+at the inline end of the session's sidebar row, or under its header tab,
+whichever is nearer the click (the menu item, for a keyboard pick). The anchor
+is the element, so the popover follows it. With neither on screen it opens at
+the click's coordinates, or below the menu item for a keyboard pick. The
+positioner's collision handling keeps it on screen. The
+focus-out of the menu handing focus back to its row is the one focus-out that
+keeps it open; after that, focus leaving it closes it, and closing returns
+focus to that row or tab. On touch it is a bottom sheet. One host serves both,
+mounted in `MainLayout` and in the phone sidebar, and it closes when the
+runtime changes.
+
+A pick saves through the server's `lead.avatar` action
+(`packages/web/server/lib/session-lead/`), with the `lead.at` the user saw.
+While writes for a lead are in flight, its newest pick shows over the stored
+face (`sync/lead-avatar-picks.ts`, scoped to the runtime instance). Writes for
+one lead run one at a time, and a pick made meanwhile replaces any pick still
+waiting, so only the newest is sent. When the last write succeeds the stored
+face takes over; when it fails the overlay goes and an error toast shows. Hand
+to a lead lists each lead with its face. VS Code shows faces but has no
+Appearance item, as it has no lead start points.
+
+A lead starts from
 New lead (a draft with its own welcome heading): in the project menu, and in
 the menu of the project's "+" (right click on desktop, long press on the
 phone; a plain click or tap still opens an ordinary draft), and the `new_lead`
@@ -511,6 +569,43 @@ session and lead and keep what was typed. The session menu
 makes an existing session a lead and turns it back. Hand to a lead in the session menu (a submenu of the project's leads on desktop, one item per lead on the phone) gives an ordinary top-level session to a lead as its own `ownWork` child; the server does the hand-over (`lead.handover`). VS Code
 has neither start, because its agent has no `openchamber` tool, but shows
 existing leads.
+The digest popover above a lead's chat draws each track's state with these
+rows' marks (`SessionActivityIndicator`, `PendingRequestBadges`, the failed and
+finished icons; `components/chat/column/LeadTrackRow.tsx`), so a change to a
+mark here changes it there.
+
+### Why the face is derived from the mark's time and not stored at creation
+
+Leads already exist, and agents create leads through the server without the
+UI, so a face written at creation would need a migration and a write on every
+create path. Hashing `lead.at`, which every lead already has, gives existing
+and agent-created leads a face with no write, and every client computes the
+same one; a write happens only when the user picks.
+
+### Why the colors are theme tokens and not fixed hex values
+
+A face has to fit every theme and follow a theme switch, and a fixed hex
+reads well in some themes and poorly in others. Storing a token key and
+painting its syntax variable lets each theme decide the hue, the way Git
+identity colors work. A hue also cannot be excluded by value when each theme
+defines its own, so the palette is chosen by role rather than by excluding
+status colors. A hex stays available as the user's own choice, the way the
+project color offers one; it is never picked at random.
+
+### Why the server writes the face and not the UI
+
+A metadata merge patch from the UI deletes a key set to null, diffs against
+what the UI shows, and lands on whatever `lead` is there when it arrives. The
+server's `lead.avatar` writes the whole avatar under the lock the digest
+writes use, only for the mark the user saw, so no color survives, an avatar
+is never stored without its bot, and a pick never lands on a lead that was
+removed or made again.
+
+### Why all faces are one bot family
+
+The face replaces the lead mark, so it still has to say "this is a lead" at
+12px. Every face is the same bot body with a different headpiece; a free
+choice of symbols would make a lead row look like any project or folder row.
 
 ### Why a running worker asks before Done and not after
 
@@ -621,9 +716,11 @@ its number (one line has no room for it; the mark's tooltip names it and a
 click opens it). It shows no date and no session
 count, like the rows around it: the room goes to the title. Every icon before a one-line title
 moves the hover mask in by its width (`--oc-actions-inset`), or the title's
-tail shows through the hover actions. A click opens the latest
-session that is not a review or a fork, else the latest of any kind, else a
-draft in the worktree (`works/workActions.ts`). Its hover actions are Track /
+tail shows through the hover actions. A click opens the work's lead when it
+has one, nested or not, else the latest session that is not a review or a
+fork, else the latest of any kind, else a draft in the worktree
+(`works/workActions.ts`). Track keeps the latest session as its target, so a
+pinned lead does not swallow it. Its hover actions are Track /
 Done, New chat and a menu with Rename task, Move to folder and Delete
 worktree. The row is highlighted while folded if the open session or draft is
 inside it, and also unfolded while the open draft there has no row yet (a
@@ -846,13 +943,14 @@ the same Mark all as read.
   the two-line `'timeline-mixed'` row. It opens to what nests under it like
   the one-line row does, which stays one-line zone rows (`'mixed-compact'`)
   under it. It reserves no slot for that: its state sits at the end of the
-  first line, and its chevron takes the place of the second line's first icon
-  (the project's, else the branch's or the space's) while the row is hovered
-  or focused, always on touch layouts (`leadToggle` in
-  `SessionTimelineRowBody`). A row used to stay flat, carrying the requests
+  first line, and a row with something under it draws its chevron in the
+  place of the second line's first icon (the project's, else the space's),
+  with or without the pointer on it (`leadToggle` in
+  `SessionTimelineRowBody`). A row with nothing under it keeps the icon and
+  has no chevron. A row used to stay flat, carrying the requests
   under it as badges; next to a worktree row that opens, that read as a
-  missing chevron, and the maintainer chose the hover swap over a column
-  reserved for it (2026-10-24).
+  missing chevron, and the maintainer chose the chevron in the icon's place
+  over a column reserved for it (2026-10-24).
   A worktree work in a zone is its work row
   naming its project (`mixed`), with its sessions under it; with Detailed
   rows it takes their two lines too (`detailed`): the second names the
@@ -1218,8 +1316,10 @@ chevron, while its saved collapse stays and its delete dialog counts the members
   since they share the work's branch and reference. Every detailed row,
   under a project or in a zone, is laid out the same way: no slot, its text
   10px in at the first level (`sessionDetailedRowPaddingLeft`), the state at
-  the end of the first line, and the chevron over the second line's first
-  icon on hover. Under a project that line names the branch (the project
+  the end of the first line, and the chevron in the place of the second
+  line's first icon: always on a session row that has something under it, on
+  hover or focus on a worktree work and a run, whose marks already say they
+  hold sessions. Under a project that line names the branch (the project
   root's, passed as `secondaryMeta`) but not the project, which its header
   already does; in a zone it opens with the project's icon. A worktree's
   first icon there is the worktree mark tinted by its PR. In a zone, after the
@@ -1227,11 +1327,8 @@ chevron, while its saved collapse stays and its delete dialog counts the members
   name reads as a branch there; a worktree's branch carries the worktree mark,
   which is what tells the work from a session, and a space's name its
   instance mark. Under a project a session's line opens with the branch name
-  itself, with no icon; the hover chevron then sits over the name's start,
-  which fades under it (`oc-lead-mask`), and sits above the name, whose mask
-  makes it a layer that would otherwise take the chevron's clicks. Touch
-  layouts show the chevron always, so there it takes its own place before
-  the name. A draft's line
+  itself, with no icon; the chevron then takes its own place before the
+  name. A draft's line
   opens with a pen and names the branch its session will go to once that
   directory's git status is known. A draft without a project icon, branch or
   attachment mark uses one line.
@@ -1249,6 +1346,26 @@ chevron, while its saved collapse stays and its delete dialog counts the members
   the branch as the name, the two names would squeeze each other, and the
   tooltip still opens with the task's name (maintainer, 2026-11-12). Under its
   project, and with one project, the task's name stays on the line.
+
+### Why a detailed row's chevron shows at rest
+
+A detailed session row with sessions under it draws its chevron whether or
+not the pointer is on it, as the one-line row and the phone's rows do. It
+used to appear on hover or focus only, in the place of the second line's
+first icon. An agent's `ownWork` session sits folded under the agent's row,
+so at rest that row looked like a row with nothing under it: a user could not
+find the session and had the agent make it again without `ownWork` (#7758).
+The row still shows no count of what is under it (maintainer, 2026-12-06).
+Where the second line opens with an icon (in a zone), the chevron takes the
+icon's place, so those lines stay aligned. Under a project the line opens
+with the branch name, so the chevron stands before it and a row with
+sessions under it starts its branch name 16px further in than a row without.
+No row reserves a column for the chevron, so a row with nothing under it
+gives up no room; with several projects the project's name stays printed beside it. On a touch layout the
+chevron keeps its 12px place and takes a larger hit area from a
+pseudo-element (`oc-row-lead-toggle` in `styles/mobile.css`): the 36px
+minimum touch layouts give buttons grew it down out of the row's box, which
+clipped the glyph away and left nothing to tap.
 
 ### Why the project's name truncates before the branch
 
@@ -1575,7 +1692,8 @@ rest it is as quiet as the button was.
   `'mixed-compact'`, session and run rows) take the same geometry at level 0,
   so titles read down one edge from the zones into the projects. Detailed
   rows have no slot: their state is on the right too and
-  their chevron swaps in for the second line's first icon. Session, run and draft titles rest a step below full strength
+  their chevron takes the second line's first icon's place: at rest on a
+  session row, on hover or focus on worktree and run rows. Session, run and draft titles rest a step below full strength
   (`oc-title-rest`). Everything
   else on a row (time, branch, counts, icons, a PR's number) is metadata in the
   muted text colour at full strength, never a fraction of it. Only the mark of
@@ -1995,3 +2113,19 @@ from about 420 to 285 ms; time in tasks over 50 ms fell by 37 percent. What
 still rebuilds the derived indexes at a turn's start and end is the ordering
 store: a session going active and settling again publishes new ranks, and
 group order reads those ranks too.
+
+### Why archived children get a list of their own and walks push one child at a time
+
+The children of a session come from two sources: the active tree, built once
+per structure and kept while the structure key holds, and the archived list,
+which changes on every archive, restore or update of an archived record.
+`withArchivedChildren` (`list/sessionCollection.ts`) copies a parent's active
+list before it adds that parent's archived children, so the active tree stays
+as built and each archived child is listed once however often the archived
+list changes. Rejected: appending to the active lists in place, which listed
+every archived child again on each change; with 500 archived children under
+one parent, 123 changes made a list of 123,001 entries. The walks over
+`childrenMap` (`buildSessionRootIndex`, `collectWorkSessions`) push one child
+per call, because `stack.push(...children)` passes every child as an argument
+and the engine throws `RangeError: Maximum call stack size exceeded` past
+about 120,000 of them in Chromium.

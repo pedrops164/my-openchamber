@@ -18,7 +18,9 @@ import { uiBlocksI18n } from './ui-blocks.i18n';
 import { explainI18n } from './explain.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -39,6 +41,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -75,6 +78,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -3440,6 +3445,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'ממתין לשרת…',
   'updateDialog.status.autoReloadHint': 'הדף ייטען מחדש אוטומטית כשהעדכון יסתיים.',
   'updateDialog.fallback.updateViaTerminal': 'או לעדכן דרך המסוף:',
+  'updateDialog.fallback.runAsRoot': 'יש להריץ בשרת בתור root:',
+  'updateDialog.error.npmPermissionDenied': 'אין הרשאת כתיבה אל {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} זמין. יש לעדכן אותו במחשב שבו הוא פועל.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} דורש OpenCode {required}. בשרת הזה מותקנת גרסה {current}. יש לעדכן קודם את OpenCode.',
   'updateDialog.actions.copyCommand': 'העתק פקודה',
@@ -3755,6 +3762,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'יש לפתוח את הקישור ואז להמשיך.',
   'chat.permissionCard.title': 'נדרשת הרשאה',
   'chat.permissionCard.summary.externalDirectory': 'גישה לקבצים מחוץ לפרויקט',
+  'chat.permissionCard.summary.anyFolderOutsideProject': "כל תיקייה מחוץ לפרויקט",
   'chat.permissionCard.summary.read': 'קריאת קובץ',
   'chat.permissionCard.summary.edit': 'עריכת קבצים',
   'chat.permissionCard.summary.shell': 'הרצת פקודה',
@@ -3785,6 +3793,10 @@ export const dict = {
   'chat.dispatchedSession.completedUntitled': 'ההפעלה הסתיימה',
   'chat.dispatchedSession.failedUntitled': 'ההפעלה נכשלה',
   'chat.dispatchedSession.cancelledUntitled': 'ההפעלה נעצרה',
+  'chat.dispatchedSession.waiting': 'ההפעלה ממתינה: {title}',
+  'chat.dispatchedSession.waitingUntitled': 'ההפעלה ממתינה',
+  'chat.dispatchedSession.needsDecision': 'ההפעלה צריכה החלטה: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'ההפעלה צריכה החלטה',
   'chat.dispatchedSession.showAnswer': 'הצג תשובה',
   'chat.dispatchedSession.hideAnswer': 'הסתר תשובה',
   'chat.dispatchedSession.open': 'פתח הפעלה',
@@ -3960,6 +3972,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'כל הרצה לוקחת את מודל ברירת המחדל, רמת החשיבה והסוכן מ„הגדרות ← הפעלות” (או מברירות המחדל של הפרויקט) ברגע שהיא מתחילה.',
   'sessions.scheduledTasks.editor.worktree.label': 'הפעלת כל הרצה ב-worktree חדש',
   'sessions.scheduledTasks.editor.worktree.hint': 'כל הרצה מקבלת worktree וענף משלה.',
+  'sessions.scheduledTasks.editor.check.label': 'להריץ רק אם',
+  'sessions.scheduledTasks.editor.check.hint': 'מריץ את הפקודה הזו בתיקיית הפרויקט לפני כל הרצה. אם היא לא מדפיסה דבר או מסתיימת עם קוד יציאה 1, ההרצה מדולגת. אחרת הפלט שלה מתווסף להנחיה.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ענף מקור',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'ניקוי ה-worktree לאחר ההרצה',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'ה-worktree והענף שלו מוסרים עם סיום ההרצה.',
@@ -4011,7 +4025,9 @@ export const dict = {
   ...explainI18n.he,
   ...updateDialogCanaryI18n.he, ...updateIdleI18n.he,
   ...aboutReleaseNotesI18n.he,
+  ...themePackageI18n.he,
   ...connectionUnavailableI18n.he,
+  ...partLoadFailedI18n.he,
   ...updateCheckErrorsI18n.he,
   ...secretRequestI18n.he,
   ...questionsInChatI18n.he,
@@ -4032,6 +4048,7 @@ export const dict = {
   ...memoryDreamingI18n.he,
   ...usageToolI18n.he,
   ...externalOpenCodePluginI18n.he,
+  ...enterpriseAgentPolicyI18n.he,
   ...openchamberToolsLayoutI18n.he,
   ...openchamberToolOutputI18n.he,
   ...opencodeToolOutputI18n.he,
@@ -4067,6 +4084,8 @@ export const dict = {
   ...chatExchangeI18n['he'],
   ...integrateConflictI18n['he'],
   ...workflowsI18n['he'],
+  ...workflowsPanelI18n['he'],
+  ...workflowWebhooksI18n['he'],
   ...subagentsI18n['he'],
   ...sessionReferencesI18n['he'],
   ...guestStatusViewI18n['he'],

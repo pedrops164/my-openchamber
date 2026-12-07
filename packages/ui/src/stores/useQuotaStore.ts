@@ -248,7 +248,7 @@ export const useQuotaStore = create<QuotaStore>()(
           try {
             const result = await fetchQuota(providerId, { signal: controller.signal });
             if (generation !== quotaGeneration) return false;
-            if (!result.ok && result.configured) {
+            if (!result.ok && result.configured && !result.accounts?.length) {
               const message = result.error || 'Failed to fetch quota';
               set(state => {
                 const previous = state.results.find(entry => entry.providerId === providerId);

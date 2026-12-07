@@ -118,6 +118,7 @@ import {
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { hasReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
 
 const MOBILE_SETTINGS_PAGES = [
   'general',
@@ -153,8 +154,6 @@ type MobileAppProps = {
 
 const NATIVE_RESUME_SYNC_EVENT_THROTTLE_MS = 1_000;
 
-const PluginPane = React.lazy(() => import('@/components/layout/PluginPane').then((module) => ({ default: module.PluginPane })));
-
 type MobileSurface = 'archive' | 'board' | 'overview' | 'instances' | 'scheduled' | 'settings' | 'update' | 'usage';
 
 const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onActiveConnectionDeleted }) => {
@@ -181,7 +180,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
     const extensions = phoneGuestPanelModes(useGuestsStore.getState().guests);
     const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensions);
     const pagesShown = hasReceivedPages(useReceivedPagesStore.getState());
-    setWorkspaceTab((current) => (shown.some((id) => id === current) || (current === 'pages' && pagesShown) ? current : shown[0]));
+    setWorkspaceTab((current) => (shown.some((id) => id === current) || (current === 'pages' && pagesShown) || current === 'workflows' ? current : shown[0]));
     setWorkspaceOpen(true);
   }, []);
   const [openPlan, setOpenPlan] = React.useState<{ id: string; title: string; projectRef: ProjectRef } | null>(null);
@@ -505,7 +504,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
     <MobileAppScope actions={mobileActions}>
       <div
         className="oc-mobile-app-shell main-content-safe-area oc-side-safe-area flex h-[100dvh] flex-row bg-background text-foreground"
-        data-page-scroll-lock="true"
+        data-page-scroll-lock="true" data-theme-part="backdrop"
       >
         {isTabletLayout ? (
           <aside
@@ -612,7 +611,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
                 pendingChangesCommit={pendingChangesCommit}
                 onOpenPlan={setOpenPlan}
                 onOpenReceivedPage={setOpenReceivedPage}
-                variant={workspaceAsPanel ? 'panel' : 'drawer'}
+                variant={workspaceAsPanel ? 'panel' : 'drawer'} covered={workspaceAsPanel ? workspaceDisplaced : Boolean(openPlan || openReceivedPage || guestPage || activeSurface)}
               />
             </ErrorBoundary>
           </div>
@@ -684,7 +683,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
           >
             <ErrorBoundary>
               <React.Suspense fallback={null}>
-                <PluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" />
+                <LazyPluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" />
               </React.Suspense>
             </ErrorBoundary>
           </MobileFullscreenSurface>

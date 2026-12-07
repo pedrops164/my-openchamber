@@ -139,6 +139,27 @@ const clientTlsHttp1Plugin = (rewritten) => ({
   },
 });
 
+// external: #7966 OpenCode's patches/pacote@21.5.1.patch does not reach npm installs of @opencode/core
+const PACOTE_GIT_FALLBACK = 'if (er.constructor.name.match(/^Http/)) {';
+
+const pacoteGitFallbackPlugin = (rewritten) => ({
+  name: 'opencode-pacote-git-fallback',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]pacote[/\\]lib[/\\]git\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      if (!code.includes(PACOTE_GIT_FALLBACK)) return undefined;
+      rewritten.add(args.path);
+      return {
+        loader: 'js',
+        contents: code.replace(
+          PACOTE_GIT_FALLBACK,
+          "if ((typeof er.statusCode === 'number' && er.statusCode >= 400) || /^TAR_/.test(er.code)) {",
+        ),
+      };
+    });
+  },
+});
+
 const workerUrlPlugin = (rewritten) => ({
   name: 'opencode-worker-urls',
   setup(build) {
@@ -155,6 +176,22 @@ const workerUrlPlugin = (rewritten) => ({
       }
       if (next === code) return undefined;
       return { loader: 'js', contents: next };
+    });
+  },
+});
+
+const v1MigrationPlugin = (coreDir) => ({
+  name: 'opencode-v1-migration',
+  setup(build) {
+    const migration = path.join(coreDir, 'dist', 'database', 'v1-migration.bun.js');
+    if (!fs.existsSync(migration)) throw new Error(`@opencode/core no longer ships its 1.x session import: ${migration}`);
+    build.onResolve({ filter: /^#v1-migration$/ }, () => ({ path: migration }));
+    build.onResolve({ filter: /^bun:sqlite$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'bun-sqlite.mjs') }));
+    build.onLoad({ filter: /[/\\]database[/\\]v1-migration\.bun\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const contents = code.replaceAll('new Bun.CryptoHasher("sha256")', 'createHash("sha256")');
+      if (contents === code || /\bBun\./.test(contents)) throw new Error('Failed to rewrite the 1.x session import for Node');
+      return { loader: 'js', contents: `import { createHash } from "node:crypto"\n${contents}` };
     });
   },
 });
@@ -234,6 +271,7 @@ export const bundleOpenCodeServer = async ({
   const mcpPoolCwds = new Set();
   const workerUrls = new Set();
   const clientTlsAgents = new Set();
+  const pacoteGitFallbacks = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -254,6 +292,8 @@ export const bundleOpenCodeServer = async ({
       mcpPoolCwdPlugin(mcpPoolCwds),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
+      pacoteGitFallbackPlugin(pacoteGitFallbacks),
+      v1MigrationPlugin(coreDir),
       nativeLoaderPlugin,
     ],
   });
@@ -263,6 +303,7 @@ export const bundleOpenCodeServer = async ({
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
   if (clientTlsAgents.size === 0) throw new Error('Failed to keep the client-certificate agent on HTTP/1.1');
+  if (pacoteGitFallbacks.size === 0) throw new Error("Failed to rewrite pacote's git clone fallback");
   for (const part of ['defaults', 'shared-directory', 'pool-key']) {
     if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);
   }

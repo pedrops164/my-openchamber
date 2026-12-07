@@ -298,6 +298,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     nestedRepos,
     repositoryOptions,
     files,
+    git,
     reveal: revealRequestedFile,
   });
 
@@ -414,7 +415,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         isSelected={false}
         isExpanded={isExpanded}
         isMounted={isExpanded}
-        hideExpandChevron={singleFile}
+        singleFile={singleFile}
         onSelect={() => {}}
         onExpandedChange={singleFile ? () => {} : handleToggleFileExpanded}
         {...handles}

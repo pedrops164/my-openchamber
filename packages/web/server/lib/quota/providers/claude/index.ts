@@ -1,13 +1,18 @@
 import { fetchWithOutboundProxy } from '../../../outbound-proxy.js';
 
 import { createHash } from 'crypto';
+import os from 'os';
+import path from 'path';
 
 import { buildResult } from '../../utils/index.js';
-import type { ProviderUsage, QuotaResult } from '../../utils/contracts.js';
+import type { ProviderUsage, QuotaAccountReading, QuotaResult } from '../../utils/contracts.js';
+import { readOpenCodeCredentials } from '../../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../../opencode/auth.js';
-import { findClaudeCredential, loadClaudeCredential, readClaudeCredentialContext } from './auth.js';
+import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
 import type { ClaudeCredential, ClaudeCredentialContext } from './auth.js';
 import { toClaudeUsage } from './transforms.js';
+import { claudeHomeLabel, isDefaultClaudeHome, readClaudeAgentHomes } from './homes.js';
+import { readClaudeActiveHome } from './active-home.js';
 
 export const providerId = 'claude';
 export const providerName = 'Claude';
@@ -21,11 +26,23 @@ const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign 
 const USAGE_DENIED_ERROR = 'Anthropic does not let this Claude token read usage. A token from `claude setup-token` cannot; a Claude Code sign-in (`/login`) can.';
 const ACCOUNT_CHANGED_ERROR = 'Claude usage account changed. Refresh usage again.';
 
-let cachedUsage: { fingerprint: string; usage: ProviderUsage; planLabel: string | null } | null = null;
-let cooldownUntil = 0;
-type PendingFetch = { context: ClaudeCredentialContext; promise: Promise<QuotaResult> };
+type HomeState = {
+  cachedUsage: { fingerprint: string; usage: ProviderUsage; planLabel: string | null } | null;
+  cooldownUntil: number;
+  lastFingerprint: string | null;
+};
+const homeStates = new Map<string, HomeState>();
+const stateOf = (context: ClaudeCredentialContext): HomeState => {
+  const key = context.configDir ?? '';
+  let state = homeStates.get(key);
+  if (!state) {
+    state = { cachedUsage: null, cooldownUntil: 0, lastFingerprint: null };
+    homeStates.set(key, state);
+  }
+  return state;
+};
+type PendingFetch = { contexts: ClaudeCredentialContext[]; promise: Promise<QuotaResult> };
 let pendingFetch: PendingFetch | null = null;
-let lastFingerprint: string | null = null;
 
 const fingerprintOf = (credential: ClaudeCredential) =>
   createHash('sha256').update(`${credential.accessToken}\0${credential.refreshToken ?? ''}`).digest('hex');
@@ -43,7 +60,7 @@ const cooldownFromHeader = (response: Response) => {
   return DEFAULT_COOLDOWN_MS;
 };
 
-const cachedResultFor = (fingerprint: string, planLabel: string | null) => {
+const cachedResultFor = ({ cachedUsage }: HomeState, fingerprint: string, planLabel: string | null) => {
   if (!cachedUsage || cachedUsage.fingerprint !== fingerprint) return null;
   return buildResult({
     providerId,
@@ -59,38 +76,43 @@ const failure = (error: string, { configured = true } = {}) =>
   buildResult({ providerId, providerName, ok: false, configured, error });
 
 export const isConfigured = (auth: LegacyAuthFile) => {
+  if (!isClaudeConnected(auth)) return false;
+  if (readClaudeAgentHomes().length > 0) return true;
   const context = readClaudeCredentialContext();
   return Boolean(context.configDir || context.error || findClaudeCredential(auth, context));
 };
 
 const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent: () => boolean) => {
-  if (context.error) return failure(context.error);
-  let credential;
+  let auth;
   try {
-    credential = await loadClaudeCredential(context);
+    auth = await readOpenCodeCredentials();
   } catch (error) {
     return failure(error instanceof Error ? error.message : 'Request failed');
   }
+  if (!isClaudeConnected(auth)) return failure('Not configured', { configured: false });
+  if (context.error) return failure(context.error);
+  const credential = findClaudeCredential(auth, context);
   if (!credential) {
     if (context.configDir) return failure('Claude usage is unavailable for CLAUDE_CONFIG_DIR. Sign in to Claude Code using that directory.');
     return failure('Not configured', { configured: false });
   }
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
+  const state = stateOf(context);
   const fingerprint = fingerprintOf(credential);
-  if (lastFingerprint !== null && lastFingerprint !== fingerprint) {
-    cachedUsage = null;
-    cooldownUntil = 0;
+  if (state.lastFingerprint !== null && state.lastFingerprint !== fingerprint) {
+    state.cachedUsage = null;
+    state.cooldownUntil = 0;
   }
-  lastFingerprint = fingerprint;
+  state.lastFingerprint = fingerprint;
 
   const expiresAt = credential.expiresAt;
   if (expiresAt !== null && Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= Date.now()) {
     return failure(SESSION_EXPIRED_ERROR);
   }
 
-  if (Date.now() < cooldownUntil) {
-    return cachedResultFor(fingerprint, credential.planLabel)
+  if (Date.now() < state.cooldownUntil) {
+    return cachedResultFor(state, fingerprint, credential.planLabel)
       ?? failure('Rate limited. Retrying soon.');
   }
 
@@ -112,8 +134,8 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
   if (response.status === 429) {
-    cooldownUntil = Date.now() + cooldownFromHeader(response);
-    return cachedResultFor(fingerprint, credential.planLabel)
+    state.cooldownUntil = Date.now() + cooldownFromHeader(response);
+    return cachedResultFor(state, fingerprint, credential.planLabel)
       ?? failure('Rate limited. Retrying soon.');
   }
 
@@ -140,7 +162,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
 
   const { windows, models } = toClaudeUsage(payload);
   const usage = Object.keys(models).length > 0 ? { windows, models } : { windows };
-  cachedUsage = { fingerprint, usage, planLabel: credential.planLabel };
+  state.cachedUsage = { fingerprint, usage, planLabel: credential.planLabel };
 
   return buildResult({
     providerId,
@@ -152,27 +174,69 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   });
 };
 
-const sameSelection = (a: ClaudeCredentialContext, b: ClaudeCredentialContext) =>
-  a.configDir === b.configDir && a.error === b.error;
+const readSelection = (): ClaudeCredentialContext[] => {
+  const homes = readClaudeAgentHomes();
+  return homes.length > 0
+    ? homes.map((home) => ({ configDir: isDefaultClaudeHome(home) ? null : home, error: null }))
+    : [readClaudeCredentialContext()];
+};
 
-const selectionOf = (context: ClaudeCredentialContext) =>
-  createHash('sha256').update(JSON.stringify([context.configDir, context.error])).digest('hex').slice(0, 16);
+const selectionKeyOf = (contexts: ClaudeCredentialContext[]) =>
+  JSON.stringify(contexts.map((context) => [context.configDir, context.error]));
+
+const selectionOf = (contexts: ClaudeCredentialContext[]) =>
+  createHash('sha256').update(selectionKeyOf(contexts)).digest('hex').slice(0, 16);
+
+const homeOf = (context: ClaudeCredentialContext) => context.configDir ?? path.join(os.homedir(), '.claude');
+
+const accountOf = ({ context, result }: HomeReading, active: boolean): QuotaAccountReading => {
+  const account: QuotaAccountReading = {
+    key: selectionOf([context]),
+    label: claudeHomeLabel(context.configDir),
+    active,
+    ok: result.ok,
+    usage: result.usage,
+  };
+  if (result.error) account.error = result.error;
+  if (result.planLabel) account.planLabel = result.planLabel;
+  return account;
+};
+
+type HomeReading = { context: ClaudeCredentialContext; result: QuotaResult };
+
+const combine = (readings: HomeReading[]): QuotaResult => {
+  const [first] = readings;
+  if (!first) return failure('Not configured', { configured: false });
+  if (readings.length === 1) return first.result;
+  const activeHome = readClaudeActiveHome();
+  const inUse = readings.find((reading) => homeOf(reading.context) === activeHome);
+  const active = (inUse?.result.ok ? inUse : undefined)
+    ?? readings.find((reading) => reading.result.ok)
+    ?? inUse
+    ?? first;
+  return {
+    ...active.result,
+    accountLabel: claudeHomeLabel(active.context.configDir),
+    accounts: readings.map((reading) => accountOf(reading, reading === active)),
+  };
+};
 
 export const fetchQuota = () => {
-  const context = readClaudeCredentialContext();
-  if (pendingFetch && sameSelection(pendingFetch.context, context)) return pendingFetch.promise;
+  const contexts = readSelection();
+  const key = selectionKeyOf(contexts);
+  if (pendingFetch && selectionKeyOf(pendingFetch.contexts) === key) return pendingFetch.promise;
 
-  const selection = selectionOf(context);
-  const isCurrent = () => pendingFetch === pending && sameSelection(readClaudeCredentialContext(), context);
+  const selection = selectionOf(contexts);
+  const isCurrent = () => pendingFetch === pending && selectionKeyOf(readSelection()) === key;
   const pending: PendingFetch = {
-    context,
-    promise: fetchQuotaUncoalesced(context, isCurrent)
-      .then((result): QuotaResult => {
-        const current = readClaudeCredentialContext();
-        if (result.error === ACCOUNT_CHANGED_ERROR || !sameSelection(current, context)) {
+    contexts,
+    promise: Promise.all(contexts.map(async (context) => ({ context, result: await fetchQuotaUncoalesced(context, isCurrent) })))
+      .then((readings): QuotaResult => {
+        const current = readSelection();
+        if (readings.some(({ result }) => result.error === ACCOUNT_CHANGED_ERROR) || selectionKeyOf(current) !== key) {
           return { ...failure(ACCOUNT_CHANGED_ERROR), selection: selectionOf(current) };
         }
-        return { ...result, selection };
+        return { ...combine(readings), selection };
       })
       .finally(() => {
         if (pendingFetch === pending) pendingFetch = null;
@@ -183,8 +247,6 @@ export const fetchQuota = () => {
 };
 
 export const resetClaudeQuotaCache = () => {
-  cachedUsage = null;
-  cooldownUntil = 0;
+  homeStates.clear();
   pendingFetch = null;
-  lastFingerprint = null;
 };

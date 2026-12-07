@@ -56,6 +56,17 @@ export interface QuotaResult<ProviderId extends string | null = string, Provider
   planLabel?: string;
   accountLabel?: string;
   selection?: string;
+  accounts?: QuotaAccountReading[];
+}
+
+export interface QuotaAccountReading {
+  key: string;
+  label: string;
+  active: boolean;
+  ok: boolean;
+  usage: ProviderUsage | null;
+  error?: string;
+  planLabel?: string;
 }
 
 export interface QuotaResultInput<ProviderId extends string | null = string, ProviderName extends string | null = string, Usage = ProviderUsage> {

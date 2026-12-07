@@ -66,10 +66,10 @@ describe('withoutSourceOwnedLinks', () => {
     expect(result).toEqual({ openchamber: { goal: { ...goal(false), status: 'paused', statusReason: 'paused in fork' } } });
   });
 
-  test('keeps the goal and drops the source btw, review and explain links and its lead mark', () => {
+  test('keeps the goal and drops the source btw, review and explain links, its lead mark and the status it reported', () => {
     const metadata: Metadata = {
       other: 1,
-      openchamber: { goal: goal(false), btwSessionID: 'ses_btw', reviewSessionID: 'ses_review', lead: { at: 1, digest: { now: ['x'], updatedAt: 1 } }, explains: [{ id: 'e1', sessionID: 'ses_explain' }] },
+      openchamber: { goal: goal(false), btwSessionID: 'ses_btw', reviewSessionID: 'ses_review', lead: { at: 1, digest: { now: ['x'], updatedAt: 1 } }, report: { state: 'done', summary: 'Done', at: 1 }, explains: [{ id: 'e1', sessionID: 'ses_explain' }] },
     };
     expect(withoutSourceOwnedLinks(metadata)).toEqual({ other: 1, openchamber: { goal: goal(false) } });
   });

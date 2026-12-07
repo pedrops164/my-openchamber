@@ -24,11 +24,12 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
 }>> = ({ group, className, children }) => {
   const bodyId = React.useId();
   const touch = React.useContext(WorkStatusTouchContext);
-  const sectionId = `usage:provider:${group.providerId}`;
+  const sectionId = `usage:provider:${group.key}`;
   const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
   const setExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
   const hasRows = group.rows.length > 0;
   const status = hasRows ? null : group.status;
+  const accountGroup = group.key !== group.providerId;
 
   return (
     <>
@@ -37,8 +38,8 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
         leading={<QuotaProviderLogo providerId={group.providerId} className="size-[13px] shrink-0 text-muted-foreground" tint />}
         label={status ? (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
-            <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{status}</span>
+            <span className="min-w-0 truncate text-foreground">{accountGroup ? group.accountLabel : group.providerName}</span>
+            <span dir="auto" className={cn('ms-auto shrink-0 truncate', accountGroup ? 'max-w-[60%]' : 'max-w-[calc(100%-2rem)]')}>{status}</span>
           </span>
         ) : (
           <span className="flex min-w-0 items-center gap-2">
@@ -48,7 +49,7 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
             ) : null}
           </span>
         )}
-        tooltip={status ?? (group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
+        tooltip={(status && accountGroup ? `${group.providerName} · ${group.accountLabel}: ${status}` : status) ?? (group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
         onClick={hasRows ? () => setExpanded(sectionId, !expanded) : undefined}
         expanded={hasRows ? expanded : undefined}
         controlsId={hasRows ? bodyId : undefined}
@@ -133,7 +134,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
       )}
     >
       {groups.map((group, groupIndex) => (
-        <UsageProviderRows key={group.providerId} group={group} className={groupIndex > 0 ? 'mt-2' : undefined}>
+        <UsageProviderRows key={group.key} group={group} className={groupIndex > 0 ? 'mt-2' : undefined}>
           {group.rows.map((row) => {
             const displayPercent = displayMode === 'remaining'
               ? row.window.remainingPercent

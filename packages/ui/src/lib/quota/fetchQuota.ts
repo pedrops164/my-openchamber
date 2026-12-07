@@ -38,6 +38,12 @@ const consoleBudgetsSchema = z.object({
   })),
 });
 
+const usageSchema = z.object({
+  windows: windowsSchema,
+  models: z.record(z.string(), z.object({ windows: windowsSchema })).optional(),
+  consoleBudgets: consoleBudgetsSchema.optional(),
+});
+
 export type QuotaGiftResetType = 'FIVE_HOUR' | 'WEEK';
 
 const PROVIDER_LIST_TIMEOUT_MS = 10_000;
@@ -95,12 +101,17 @@ export const fetchQuota = async (
       planLabel: z.string().nullable().optional(),
       accountLabel: z.string().nullable().optional(),
       selection: z.string().optional(),
-      usage: z.object({
-        windows: windowsSchema,
-        models: z.record(z.string(), z.object({ windows: windowsSchema })).optional(),
-        consoleBudgets: consoleBudgetsSchema.optional(),
-      }).nullable(),
+      usage: usageSchema.nullable(),
       fetchedAt: z.number(),
+      accounts: z.array(z.object({
+        key: z.string(),
+        label: z.string(),
+        active: z.boolean(),
+        ok: z.boolean(),
+        usage: usageSchema.nullable(),
+        error: z.string().optional(),
+        planLabel: z.string().nullable().optional(),
+      })).optional(),
     }).parse(payload);
   };
   try {

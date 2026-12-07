@@ -379,12 +379,27 @@ as a project when the list is empty and warms it on every start, so either path
 used to put the home, or the project just removed, back in the sidebar and
 start OpenCode there on every launch.
 
+The app's directory follows the open session when it moves to another admitted
+folder (`setSessionDirectory` in the sync layer), and with it the stored last
+directory, the folder stored with the last open session and the directory the
+composer's catalog is read from. A launch reads these stored values before it
+restores the last session, so a value left
+on the folder the session moved out of started OpenCode and its local MCP
+servers there on the next start. On Windows those processes kept the empty
+folder of a worktree removed with git from being deleted (#7951).
+
 Restoring the saved directory through `applyPersistedDirectoryPreferences`
 probes that one path with the host's directory-stats route. A confirmed missing
 path uses `goToNoProjectDirectory` and clears the saved choice. An unavailable
 probe keeps it, including before login. A newer directory, settings snapshot,
 or runtime switch retires the probe; a runtime switch during fallback resolution
 also prevents it from changing the directory or persistence.
+
+A runtime switch runs the same probe on the directory it lands in, once the
+home is resolved: the directory remembered for a server can be gone by then (a
+deleted chat folder, a container recreated behind the same URL), and the
+restore has already written it back to that server's settings. A confirmed
+missing path goes to `goToNoProjectDirectory`, which also clears it there.
 
 Nothing about directories is carried from one host to another (the desktop
 host switcher, a mobile instance switch). Four rules hold that:
@@ -653,7 +668,7 @@ Global refresh rules:
 
 With 3,400 sessions a full 45-second poll downloaded 7 pages and about 4.75 MB, even when nothing changed. Live events cover every session the server's OpenCode creates. Reading the newest-updated head after a stream gap discovers creations the gap hid at a cost bounded by recent changes; complete snapshots on startup, return from hidden state, and every 10 minutes retain recovery for missed deletions. Only their committed snapshot can prove absence. The poll's schedule is in `sync/DOCUMENTATION.md` (*Global session list*).
 
-Permission auto-accept policy is authoritative in the active Web server or VS Code extension host. Owner snapshots carry a monotonic revision; the UI rejects lower revisions and any hydration or mutation completion captured before a runtime reset. Persisted UI policy is not live authority. A session in an isolated space has its mode in that space's own server, which answers its requests: `spaceModes` keeps each space's policy apart from the host's `modes`, a mode set for such a session is sent to the space, and `getSessionMode` reads the policy of the space the session's directory lies in. Each space numbers its own revisions. `sync/permission-mode-sync.ts` reads a space's policy when the space first appears in the spaces store, and `onSpacePermissionStream` in sync-context reads it again when the host announces `openchamber:space-permission-stream`; the host forwards a space's changes marked with `spaceId`. The version-2 store retains an old unscoped policy only as a one-runtime legacy migration candidate, then removes it after successful migration.
+A session's permission mode lives in its OpenCode record (`metadata.permissions.mode`); `permissionStore.getSessionMode` reads the session's own mode, else its nearest parent's, from the sync stores and the global sessions cache, and `setSessionMode` writes the session's metadata through `patchSessionMetadata`, showing the chosen mode in `pending` until the write lands and the old one again when it fails. A session of an isolated space is written through the same route into its space. VS Code keeps the extension host's on/off snapshot (`modes`, `hydrate`, `applySnapshot`) with a monotonic revision; the UI rejects lower revisions and any completion captured before a runtime reset. The version-2 store retains an old unscoped VS Code policy only as a one-runtime legacy migration candidate, then removes it after successful migration.
 
 Shared safe storage treats durable failures per key. A quota or access failure creates an ephemeral override or tombstone for that key without disabling reads and writes for unrelated keys; later writes retry the durable backend. Deferred adapters retain failed operations for a later flush, and malformed Zustand JSON is removed and treated as missing so hydration can recover.
 
@@ -895,7 +910,7 @@ A fresh provider read waiting behind another request keeps its original instance
 
 Since OpenCode 2.2 the provider and model routes wait for the directory's plugins, so the first provider read of a directory OpenCode has not started is complete, and `getProvidersForConfig` asks for models, the default and providers together. The agent route stopped waiting in 2.2.7: the first agent read of such a directory answers an empty list, and the full list follows about half a second later through `agent.updated`. `listAgents` therefore takes an empty answer as "not activated yet": it waits on `model.default`, which waits for the directory's plugins, and reads the agents once more, so the store never commits that empty list as a loaded catalog. Before, it did, and the agent picker showed the session's agent as missing from its folder until the event's re-read arrived; the old answer to this, holding a first load that came back smaller than the cached list, went with the move to 2.2.0. A list still empty after the wait is the folder's answer. The `agent.updated` re-read stays and also covers a wait that timed out. For a folder inside an isolated space the providers come from the host project the space was made from, so a catalog event in that project also takes the space's loaded folders out of the freshness window. A catalog event still means the catalog changed (a provider connected, a config edit, a plugin reloaded). Provider refreshes re-read the active catalog directory and the event locations, so a mounted Settings project updates even while Chat owns another catalog. Every catalog event also calls `markConfigCatalogStale(kind, directory)`, which takes that directory's providers or agents out of the 30-second freshness window (`null`, for a server-wide event such as a credential change, takes out all of them). Switching back to a directory whose catalog changed while it was in the background therefore re-reads it. Meanwhile the composer labels the selected model, its efforts and the agent with `selectKnownCatalogModel` / `selectKnownAgent`, which fall back to any other directory's snapshot, so a cold directory shows the name it already knows rather than a raw id or "Select agent". That fallback is display only: selection, effort resolution and validation read the active catalog, and a model or agent no catalog knows is shown as before.
 
-An effort picked in a project draft travels to another worktree of the same project (`activateDirectory` with `preserveManualModel`), also while the model is still the automatic one. `currentVariant` is what a send carries, so every loader that keeps a pick in `currentVariantSelection` also writes that pick to `currentVariant` (`variantAfterResolve`) instead of the default it resolved for the model; otherwise the picker showed the pick and the send used the default. Marks carry a revision, and a load that began before the latest mark for its directory does not make that directory fresh again.
+A session that moves to another folder takes the composer's model, effort and agent with it (`activateDirectory` with `keepSelection`): the destination's own snapshot holds what was last used there, and showing that would send the session's next message on another model. They arrive marked as the user's choice, also when nobody picked them, so the destination's defaults do not replace them when its catalog loads. An effort picked in a project draft travels to another worktree of the same project (`activateDirectory` with `preserveManualModel`), also while the model is still the automatic one. `currentVariant` is what a send carries, so every loader that keeps a pick in `currentVariantSelection` also writes that pick to `currentVariant` (`variantAfterResolve`) instead of the default it resolved for the model; otherwise the picker showed the pick and the send used the default. Marks carry a revision, and a load that began before the latest mark for its directory does not make that directory fresh again.
 
 Settings reads retain overlapping local mutations until the read settles, including writes that finish before the older GET returns and toggles that cancel a pending write. Both the returned document and GET cache use that reconciled result. An older GET cannot replace newer server-value knowledge used to deduplicate writes.
 

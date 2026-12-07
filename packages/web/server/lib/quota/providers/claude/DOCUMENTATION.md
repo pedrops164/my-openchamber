@@ -9,10 +9,33 @@ belong to the parent module. Its Claude semantics are documented in
 
 ## Invariants
 
+- Nothing is read until OpenCode has an active `anthropic`, `claude`,
+  `claude-agent` or `claude-code` credential or environment key. Without one
+  the provider is not configured, for the default and an explicit home alike.
 - Without an explicit Claude home, credential discovery checks the macOS
   Keychain, the Claude Code credentials file, OpenCode credentials and the
   environment in that order. An explicit home checks only that home's Keychain
   entry and credentials file.
+- Every Claude Code home the OpenCode Claude Agent provider is configured with
+  (`providers.claude-agent.settings.configDir`, a path or a list, then each
+  model's own `settings.configDir`) is read as its own account, in that order
+  and without repeats. A leading `~/` expands to the home directory and each
+  path is resolved, as OpenCode does, so the Keychain service suffix matches the
+  one Claude Code wrote. The default `~/.claude` reads as no explicit home, as
+  OpenCode drops it, and takes its account name from `~/.claude.json`. With
+  configured homes the `CLAUDE_CONFIG_DIR` setting is not read, because Claude
+  Agent sets that variable from its own config. Without any, the single-home
+  behaviour below is unchanged.
+- With two or more homes the result lists `accounts`, one reading per home with
+  its account name (the `oauthAccount.emailAddress` in the home's
+  `.claude.json`, else the path), plan and whether it is the active one. The
+  active account and the top-level reading are the home OpenCode last ran Claude
+  Agent on (its `last-account` record, read from the OpenCode database
+  read-only) when that reading succeeded, else the first home that answered,
+  else that same home or the first one; the top-level `ok`, `usage` and error
+  always come from one reading. Each home keeps its own
+  cached reading and rate-limit cooldown, so one account's expiry or 429 never
+  shows on, or hides, another.
 - Credentials are read-only. Expiry is epoch milliseconds when reported, and
   absent refresh tokens, expiry and subscription labels remain null.
 - Keychain and file JSON are unchecked external values. Object checks accept
@@ -41,3 +64,19 @@ also clears the cooldown so refreshed credentials can be tried immediately.
 A valid `claude setup-token` token lacks `user:profile` and receives 403 from
 `https://api.anthropic.com/api/oauth/usage`. Signing in again cannot add that
 scope to a setup token, so the error names Claude Code's `/login` instead.
+
+### Why one Claude result with accounts and not one provider per account
+
+The provider list, the user's selection of providers, logos and the VS Code
+bridge all key on the provider id. Accounts inside the one `claude` result keep
+every one of those unchanged; clients that do not read `accounts` see the first
+home exactly as before, and the compact usage list draws one group per account.
+
+### Why OpenCode's `last-account` and not the first configured home
+
+Claude Agent starts on the first home but moves a session to the next one when a
+limit is reached and remembers the winner, so the first home can be the one no
+session is using. The record is OpenCode's own state, read-only; when it cannot
+be read the first account that answered stands in. The key is the plugin
+storage key OpenCode 2.4 writes (`plugin:` plus the UTF-16 hex of
+`opencode.provider.claude-agent`, then `:last-account`).

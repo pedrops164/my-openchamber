@@ -12,6 +12,12 @@ export const mineBuildConfig = (releaseConfig) => {
   config.appId = MINE_APP_ID;
   config.productName = MINE_PRODUCT_NAME;
   config.directories = { ...config.directories, buildResources: MINE_ICONS };
+  // Own executable name => own window class on Linux, so the dock does not group it with the stock app.
+  config.linux = {
+    ...config.linux,
+    executableName: 'my-openchamber',
+    desktop: { entry: { ...config.linux.desktop?.entry, Name: MINE_PRODUCT_NAME, Icon: 'my-openchamber', StartupWMClass: 'my-openchamber' } },
+  };
   config.extraResources = config.extraResources.map((entry) => ({ ...entry, from: mineIcon(entry.from) }));
   for (const platform of ['mac', 'win', 'linux']) config[platform].icon = mineIcon(config[platform].icon);
   for (const key of ['installerIcon', 'uninstallerIcon', 'installerHeaderIcon']) {

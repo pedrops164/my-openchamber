@@ -3,11 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 
-const DESKTOP_FILE_NAME = 'openchamber.desktop';
-const WM_CLASS = 'openchamber';
+const DESKTOP_FILE_NAME = 'my-openchamber.desktop';
+const WM_CLASS = 'my-openchamber';
 const MANAGED_KEY = 'X-OpenChamber-Managed';
-const ICON_RELATIVE_PATH = path.join('icons', 'hicolor', '512x512', 'apps', 'openchamber.png');
-const APPDIR_ICON_RELATIVE_PATH = path.join('usr', 'share', 'icons', 'hicolor', '512x512', 'apps', 'openchamber.png');
+const ICON_RELATIVE_PATH = path.join('icons', 'hicolor', '512x512', 'apps', 'my-openchamber.png');
+const APPDIR_ICON_RELATIVE_PATH = path.join('usr', 'share', 'icons', 'hicolor', '512x512', 'apps', 'my-openchamber.png');
 
 const resolveDataHome = (env, homeDir) => {
   const value = (env.XDG_DATA_HOME ?? '').trim();

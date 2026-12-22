@@ -22,6 +22,7 @@ const group = (
 ): UsageProviderGroup => ({
   key: providerId,
   active: true,
+  limitResets: true,
   providerId: providerId as UsageProviderGroup['providerId'],
   providerName: providerId,
   providers,

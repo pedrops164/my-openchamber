@@ -11,6 +11,7 @@ import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore'
 import { ChatColumnSessionContext } from '../chatColumnSession';
 import { MobileCommentComposerContext } from '../composer/comment/MobileCommentComposerContext';
 import { createMobileCommentDraftController } from '../composer/comment/mobileCommentDraft';
+import { ChatSurfaceProvider } from '../ChatSurfaceContext';
 
 const importWindow = new Window();
 const importGlobals = ['window', 'document'] as const;
@@ -205,6 +206,46 @@ test('a second transcript on screen does not take a selection in the first one',
   } finally {
     await act(async () => second.unmount());
     other.remove();
+    host.remove();
+  }
+});
+
+const explainButtons = () => Array.from(document.querySelectorAll('button')).filter((button) => button.textContent === 'Explain');
+
+test('Explain is offered on an answer in the chat, and not inside a /btw or Explain box', async () => {
+  const text = textIn('[data-message-id="first"] p');
+  await select(text, 9, text, 19);
+  expect(explainButtons()).toHaveLength(1);
+
+  const peek = document.createElement('div');
+  peek.setAttribute('data-scrollbar', 'chat');
+  peek.getBoundingClientRect = () => new DOMRect(0, 0, 800, 1000);
+  peek.innerHTML = '<div data-message-id="fork-answer"><div data-chat-quote-root="true" data-message-text-export-root="true"><p>An answer inside a peek box</p></div></div>';
+  const host = document.createElement('div');
+  document.body.append(peek, host);
+  const second = createRoot(host);
+  try {
+    await act(async () => root.unmount());
+    await act(async () => second.render(
+      <SyncProvider sdk={sdk} directory={directory}>
+        <I18nProvider>
+          <ChatSurfaceProvider mode="peek">
+            <ChatColumnSessionContext.Provider value={column}>
+              <TextSelectionMenu containerRef={{ current: peek }} readingKey="fork-session" answerSelection canReadAloud={false} />
+            </ChatColumnSessionContext.Provider>
+          </ChatSurfaceProvider>
+        </I18nProvider>
+      </SyncProvider>,
+    ));
+    const inPeek = peek.querySelector('p')?.firstChild;
+    if (!(inPeek instanceof Text)) throw new Error('No text in the peek answer');
+    await select(inPeek, 0, inPeek, 9);
+    expect(document.querySelectorAll('.app-region-no-drag.fixed.z-50')).toHaveLength(1);
+    expect(explainButtons()).toHaveLength(0);
+  } finally {
+    await act(async () => second.unmount());
+    root = createRoot(document.createElement('div'));
+    peek.remove();
     host.remove();
   }
 });

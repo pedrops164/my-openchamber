@@ -84,6 +84,7 @@ export interface QuotaAccountReading {
   usage: ProviderUsage | null;
   error?: string;
   planLabel?: string;
+  limitResets?: boolean;
 }
 
 export interface QuotaResultInput<ProviderId extends string | null = string, ProviderName extends string | null = string, Usage = ProviderUsage> {

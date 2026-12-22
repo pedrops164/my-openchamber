@@ -758,13 +758,15 @@ test('a provider that reports several accounts shows one group per account, each
     providerId: 'claude', providerName: 'Claude', configured: true, ok: true, fetchedAt: 1,
     usage: window5h(64), accountLabel: 'me@example.com',
     accounts: [
-      { key: 'a', label: 'team@example.com', active: false, ok: true, usage: window5h(31), planLabel: 'team' },
+      { key: 'a', label: 'team@example.com', active: false, ok: true, usage: window5h(31), planLabel: 'team', limitResets: true },
       { key: 'b', label: 'me@example.com', active: true, ok: true, usage: window5h(64), planLabel: 'max' },
       { key: 'c', label: '~/.claude-old', active: false, ok: false, usage: null, error: 'Claude session expired.' },
     ],
   };
   const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
-  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ account: 'x', limitResets: [] }));
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+    account: 'x', limitResets: [{ kind: 'session', count: 1, expiresAt: null, spendable: true }],
+  }));
   try {
     useConfigStore.setState({ currentProviderId: 'claude-agent' });
     useUIStore.setState({ workStatusExpandedSections: { usage: true } });
@@ -778,8 +780,9 @@ test('a provider that reports several accounts shows one group per account, each
     expect(text).toContain('31%');
     expect(text).toContain('64%');
     expect(text).toContain('~/.claude-oldClaude session expired.');
-    expect(rowsUnder(container, 'team@example.com')).toEqual(['5-Hour31%']);
-    expect(rowsUnder(container, 'me@example.com')).toEqual(['5-Hour64%']);
+    for (let turn = 0; turn < 50 && spendButtonsIn(container).length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
+    expect(resetsByRow(container, 'team@example.com')).toEqual([['5-Hour31%', 'Use a reset now. 5-hour resets available: 1']]);
+    expect(resetsByRow(container, 'me@example.com')).toEqual([['5-Hour64%']]);
     const heading = container.querySelector('[data-work-status-heading]')?.textContent ?? '';
     expect(heading).toContain('64%');
     expect(heading).not.toContain('31%');

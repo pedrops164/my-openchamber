@@ -185,6 +185,7 @@ export const fetchQuota = async (
         usage: usageSchema.nullable(),
         error: z.string().optional(),
         planLabel: z.string().nullable().optional(),
+        limitResets: z.boolean().optional(),
       })).optional(),
     }).parse(payload);
   };

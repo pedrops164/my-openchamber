@@ -117,4 +117,5 @@ export interface ProviderAccountReading {
   usage: ProviderUsage | null;
   error?: string;
   planLabel?: string | null;
+  limitResets?: boolean;
 }

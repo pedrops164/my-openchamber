@@ -137,6 +137,24 @@ describe('Claude quota provider', () => {
     expect(result.accounts.map((account) => account.active)).toEqual([true, false]);
   });
 
+  it('marks for limit resets the account whose login the reset list is read with, not the active one', async () => {
+    homes.mockReturnValue(['/home/team', '/home/personal']);
+    activeHome.mockReturnValue('/home/team');
+    context.mockReturnValue({ configDir: '/home/personal', error: null });
+    credential.mockImplementation((selected) => ({ ...CREDENTIAL, accessToken: `access-${selected.configDir}` }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(PAYLOAD)));
+
+    const result = await fetchQuota();
+
+    expect(result.accounts.map((account) => [account.active, account.limitResets === true])).toEqual([[true, false], [false, true]]);
+
+    context.mockReturnValue({ configDir: '/home/elsewhere', error: null });
+    homes.mockReturnValue(['/home/team', '/home/personal']);
+    resetClaudeQuotaCache();
+    const unmatched = await fetchQuota();
+    expect(unmatched.accounts.some((account) => account.limitResets)).toBe(false);
+  });
+
   it('leads with the account OpenCode last ran Claude Agent on', async () => {
     homes.mockReturnValue(['/home/team', '/home/personal']);
     activeHome.mockReturnValue('/home/personal');

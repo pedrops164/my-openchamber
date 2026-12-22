@@ -17,6 +17,7 @@ type GroupReading = Pick<ProviderResult, 'usage' | 'ok' | 'error' | 'planLabel' 
 export type UsageProviderGroup = {
   key: string;
   active: boolean;
+  limitResets: boolean;
   providerId: QuotaProviderId;
   providerName: string;
   planLabel?: string | null;
@@ -29,6 +30,19 @@ export type UsageProviderGroup = {
   staleSince: number | null;
   loginExpired: ProviderResult['loginExpired'] | null;
 };
+
+export function providerOrderAfterDrag(groups: readonly Pick<UsageProviderGroup, 'providerId'>[], from: number, to: number): QuotaProviderId[] | null {
+  const providerIds = [...new Set(groups.map((group) => group.providerId))];
+  const source = groups[from];
+  const target = groups[to];
+  if (!source || !target) return null;
+  const fromIndex = providerIds.indexOf(source.providerId);
+  const toIndex = providerIds.indexOf(target.providerId);
+  if (fromIndex === toIndex) return null;
+  const order = [...providerIds];
+  order.splice(toIndex, 0, ...order.splice(fromIndex, 1));
+  return order;
+}
 
 export function usageRows(
   providerId: QuotaProviderId,
@@ -84,7 +98,7 @@ export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGrou
       .flatMap((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
         const refreshError = refreshErrors[providerMeta.id];
-        const groupOf = (key: string, reading: GroupReading | undefined, active: boolean): UsageProviderGroup => {
+        const groupOf = (key: string, reading: GroupReading | undefined, active: boolean, limitResets: boolean): UsageProviderGroup => {
           const rows = usageRows(providerMeta.id, reading?.usage, selectedQuotaModels[providerMeta.id] ?? []);
           let status: string | null = null;
           if (refreshError) {
@@ -100,6 +114,7 @@ export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGrou
           return {
             key,
             active,
+            limitResets,
             providerId: providerMeta.id,
             providerName: providerMeta.name,
             planLabel: reading?.planLabel,
@@ -114,13 +129,14 @@ export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGrou
         };
 
         const accounts = result?.accounts ?? [];
-        if (accounts.length < 2) return [groupOf(providerMeta.id, result, true)];
+        if (accounts.length < 2) return [groupOf(providerMeta.id, result, true, true)];
         return accounts.map((account) => groupOf(
           `${providerMeta.id}:${account.key}`,
           account.active
             ? { ...account, accountLabel: account.label, accountSource: result?.accountSource, loginExpired: result?.loginExpired, fetchedAt: result?.fetchedAt }
             : { ...account, accountLabel: account.label },
           account.active,
+          account.limitResets === true,
         ));
       });
   }, [dropdownProviderIds, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);

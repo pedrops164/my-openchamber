@@ -34,6 +34,7 @@ import { appendWithLineBreaks } from '../composer/text';
 import { SelectionQuickReplyGroup } from './SelectionQuickReplyGroup';
 import { SelectionCommentInput } from './SelectionCommentInput';
 import { ExplainSelectionButton } from '../explain/ExplainSelectionButton';
+import { useChatSurfaceMode } from '../useChatSurfaceMode';
 import { useSelectionCommentDictation } from '@/hooks/useSelectionCommentDictation';
 import { useSelectionCommentState } from './useSelectionCommentState';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -85,6 +86,8 @@ const normalizeDistilledInsight = (insight: string): string => (
 );
 
 const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef, readingKey, canReadAloud, frameSelections = false, answerSelection = false }) => {
+  const surfaceMode = useChatSurfaceMode();
+  const explainable = answerSelection && surfaceMode !== 'peek';
   const guestActions = useGuestActions();
   const { t } = useI18n();
   const [position, setPosition] = React.useState<MenuPosition>({ x: 0, y: 0, placement: 'above', show: false });
@@ -792,7 +795,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                 <span className="min-w-0 whitespace-normal">{t('chat.textSelection.actions.askOpenChamber')}</span>
               </button>
             ) : null}
-            {answerSelection && currentSessionId && selectedMessageId ? <ExplainSelectionButton mobile sessionId={currentSessionId} directory={currentSessionDirectory ?? effectiveDirectory} messageId={selectedMessageId} markdown={selectedTextMarkdown} captureAnchor={captureCommentAnchor} onStarted={hideMenu} /> : null}
+            {explainable && currentSessionId && selectedMessageId ? <ExplainSelectionButton mobile sessionId={currentSessionId} directory={currentSessionDirectory ?? effectiveDirectory} messageId={selectedMessageId} markdown={selectedTextMarkdown} captureAnchor={captureCommentAnchor} onStarted={hideMenu} /> : null}
 
             {!isVSCodeRuntime() ? (
               <button
@@ -898,7 +901,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               </HoverTooltip>
             </>
           ) : null}
-          {answerSelection && currentSessionId && selectedMessageId ? <ExplainSelectionButton mobile={false} sessionId={currentSessionId} directory={currentSessionDirectory ?? effectiveDirectory} messageId={selectedMessageId} markdown={selectedTextMarkdown} captureAnchor={captureCommentAnchor} onStarted={hideMenu} /> : null}
+          {explainable && currentSessionId && selectedMessageId ? <ExplainSelectionButton mobile={false} sessionId={currentSessionId} directory={currentSessionDirectory ?? effectiveDirectory} messageId={selectedMessageId} markdown={selectedTextMarkdown} captureAnchor={captureCommentAnchor} onStarted={hideMenu} /> : null}
 
 
           {!isVSCodeRuntime() ? (

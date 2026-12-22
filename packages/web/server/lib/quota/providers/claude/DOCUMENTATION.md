@@ -41,6 +41,12 @@ belong to the parent module. Its Claude semantics are documented in
   always come from one reading. Each home keeps its own
   cached reading and rate-limit cooldown, so one account's expiry or 429 never
   shows on, or hides, another.
+- With two or more homes, the account whose credential is the one the limit
+  reset list and claim use (`readClaudeCredentialContext`, the same lookup as
+  `limit-reset-claim.ts`) carries `limitResets: true`, matched by credential
+  fingerprint. Work Status offers resets only under that account, so a reset
+  button never sits on one account while spending another's. When no home
+  holds that credential, no account carries it and no reset is offered.
 - Credentials are read-only. Expiry is epoch milliseconds when reported, and
   absent refresh tokens, expiry and subscription labels remain null.
 - Keychain and file JSON are unchecked external values. Object checks accept

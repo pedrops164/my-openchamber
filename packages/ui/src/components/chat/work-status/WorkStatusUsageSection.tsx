@@ -1,6 +1,6 @@
 import React from 'react';
 import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -17,7 +17,7 @@ import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, us
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { selectSettingsTarget, settingsTarget } from '@/lib/settings/machine-target';
 import { useUIStore } from '@/stores/useUIStore';
-import { usageRows, useUsageProviderGroups, type UsageLimitRow, type UsageProviderGroup } from '@/components/usage/usageGroups';
+import { providerOrderAfterDrag, usageRows, useUsageProviderGroups, type UsageLimitRow, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
 import { UsageLimitResetButton } from '@/components/usage/UsageLimitResetButton';
 import { useLimitResets } from '@/hooks/useLimitResets';
@@ -260,7 +260,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
       key={group.key}
       sortable={sortable}
       group={group}
-      resetList={group.active ? limitResets.lists[group.providerId] : undefined}
+      resetList={group.limitResets ? limitResets.lists[group.providerId] : undefined}
       displayMode={displayMode}
       machine={machine}
       onResetsSettled={() => limitResets.refresh(group.providerId)}
@@ -358,8 +358,8 @@ const SortableProviders: React.FC<React.PropsWithChildren<{ groups: UsageProvide
     const from = ids.findIndex((id) => id === active.id);
     const to = ids.findIndex((id) => id === over.id);
     if (from === -1 || to === -1) return;
-    const moved = arrayMove(groups, from, to).map((group) => group.providerId);
-    void updateDesktopSettings({ usageDropdownProviders: orderDropdownProviders([...new Set(moved)]) });
+    const order = providerOrderAfterDrag(groups, from, to);
+    if (order) void updateDesktopSettings({ usageDropdownProviders: orderDropdownProviders(order) });
   };
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>

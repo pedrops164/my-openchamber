@@ -110,7 +110,7 @@ export const readClaudeAccountUsage = async ({ accessToken }: { accessToken: str
   return { status: 'fresh', usage, planLabel: null } as const;
 };
 
-const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent: () => boolean) => {
+const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent: () => boolean, onCredential?: (fingerprint: string) => void) => {
   let auth;
   try {
     auth = await readOpenCodeCredentials();
@@ -127,6 +127,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
   const fingerprint = fingerprintOf(credential);
+  onCredential?.(fingerprint);
 
   const access = claudeAccessState(credential);
   if (access === 'renewable') return accessExpired(context, fingerprint, credential);
@@ -204,7 +205,7 @@ const selectionOf = (contexts: ClaudeCredentialContext[]) =>
 
 const homeOf = (context: ClaudeCredentialContext) => context.configDir ?? path.join(os.homedir(), '.claude');
 
-const accountReadingOf = ({ context, result }: HomeReading, active: boolean): QuotaAccountReading => {
+const accountReadingOf = ({ context, result, fingerprint }: HomeReading, active: boolean, resetFingerprint: string | null): QuotaAccountReading => {
   const account: QuotaAccountReading = {
     key: selectionOf([context]),
     label: claudeHomeLabel(context.configDir),
@@ -214,12 +215,24 @@ const accountReadingOf = ({ context, result }: HomeReading, active: boolean): Qu
   };
   if (result.error) account.error = result.error;
   if (result.planLabel) account.planLabel = result.planLabel;
+  if (resetFingerprint !== null && fingerprint === resetFingerprint) account.limitResets = true;
   return account;
 };
 
-type HomeReading = { context: ClaudeCredentialContext; result: QuotaResult };
+type HomeReading = { context: ClaudeCredentialContext; result: QuotaResult; fingerprint: string | null };
 
-const combine = (readings: HomeReading[]): QuotaResult => {
+const limitResetFingerprint = async () => {
+  try {
+    const auth = await readOpenCodeCredentials();
+    const context = readClaudeCredentialContext();
+    const credential = isClaudeConnected(auth) && !context.error ? findClaudeCredential(auth, context) : null;
+    return credential ? fingerprintOf(credential) : null;
+  } catch {
+    return null;
+  }
+};
+
+const combine = (readings: HomeReading[], resetFingerprint: string | null): QuotaResult => {
   const [first] = readings;
   if (!first) return failure('Not configured', { configured: false });
   if (readings.length === 1) return first.result;
@@ -232,7 +245,7 @@ const combine = (readings: HomeReading[]): QuotaResult => {
   return {
     ...active.result,
     accountLabel: claudeHomeLabel(active.context.configDir),
-    accounts: readings.map((reading) => accountReadingOf(reading, reading === active)),
+    accounts: readings.map((reading) => accountReadingOf(reading, reading === active, resetFingerprint)),
   };
 };
 
@@ -245,13 +258,20 @@ export const fetchQuota = () => {
   const isCurrent = () => pendingFetch === pending && selectionKeyOf(readSelection()) === key;
   const pending: PendingFetch = {
     contexts,
-    promise: Promise.all(contexts.map(async (context) => ({ context, result: await fetchQuotaUncoalesced(context, isCurrent) })))
-      .then((readings): QuotaResult => {
+    promise: Promise.all([
+      Promise.all(contexts.map(async (context) => {
+        let fingerprint: string | null = null;
+        const result = await fetchQuotaUncoalesced(context, isCurrent, (seen) => { fingerprint = seen; });
+        return { context, result, fingerprint };
+      })),
+      contexts.length > 1 ? limitResetFingerprint() : Promise.resolve(null),
+    ])
+      .then(([readings, resetFingerprint]): QuotaResult => {
         const current = readSelection();
         if (readings.some(({ result }) => result.error === ACCOUNT_CHANGED_ERROR) || selectionKeyOf(current) !== key) {
           return { ...failure(ACCOUNT_CHANGED_ERROR), selection: selectionOf(current) };
         }
-        return { ...combine(readings), selection };
+        return { ...combine(readings, resetFingerprint), selection };
       })
       .finally(() => {
         if (pendingFetch === pending) pendingFetch = null;

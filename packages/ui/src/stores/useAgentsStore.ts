@@ -1,3 +1,4 @@
+import { captureSettingsTarget } from '@/lib/settings/machine-target';
 import { create } from "zustand";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { devtools, persist } from "zustand/middleware";
@@ -19,7 +20,8 @@ import { invalidateSkillsLoadCache, useSkillsStore } from "@/stores/useSkillsSto
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { z } from "zod";
 import { formatModelSelection, parseModelSelection } from "@/lib/modelIdentifier";
-import { getRuntimeKey } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
+import type { AgentMutationResult, AgentOverrideGuard } from "@/stores/agentMutation";
 
 const getCurrentDirectory = (): string | null => {
   const opencodeDirectory = opencodeClient.getDirectory();
@@ -157,10 +159,7 @@ export interface AgentEntity {
   permissions?: PermissionRule[] | null;
 }
 
-export interface AgentConfig extends AgentEntity {
-  name: string;
-  scope?: AgentScope;
-}
+export type AgentConfig = Omit<AgentEntity, 'mode'> & { name: string; scope?: AgentScope; mode?: AgentEntity['mode'] | null };
 
 export interface AgentEntityEnvelope {
   source: 'md' | 'json' | 'none';
@@ -168,6 +167,8 @@ export interface AgentEntityEnvelope {
   path: string | null;
   legacy: boolean;
   config: AgentEntity;
+  revision?: string;
+  builtInMode?: AgentEntity['mode'];
 }
 
 interface AgentPermissionsEnvelope {
@@ -176,15 +177,10 @@ interface AgentPermissionsEnvelope {
   effective: Array<PermissionRule & { source: 'global' | 'agent' }>;
   source: 'md' | 'json' | 'none';
   path: string | null;
-}
-
-export interface AgentMutationResult {
-  ok: boolean;
-  requiresManualRestart?: boolean;
+  revision?: string;
 }
 
 export type AgentWithExtras = Agent & {
-  native?: boolean;
   options?: { hidden?: boolean };
   scope?: AgentScope;
   group?: string;
@@ -309,7 +305,7 @@ interface AgentsStore {
   fetchAgentEntity: (name: string, directory?: string | null) => Promise<AgentEntityEnvelope | null>;
   fetchAgentPermissions: (name: string, directory?: string | null) => Promise<AgentPermissionsEnvelope | null>;
   createAgent: (config: AgentConfig, directory?: string | null) => Promise<AgentMutationResult>;
-  updateAgent: (name: string, config: Partial<AgentConfig>, directory?: string | null) => Promise<AgentMutationResult>;
+  updateAgent: (name: string, config: Partial<AgentConfig>, directory?: string | null, guard?: AgentOverrideGuard) => Promise<AgentMutationResult>;
   deleteAgent: (name: string, scope?: AgentScope, directory?: string | null) => Promise<AgentMutationResult>;
   getAgentByName: (name: string, directory?: string | null) => Agent | undefined;
   disabledAgentsByDirectory: Record<string, DisabledAgent[]>;
@@ -432,10 +428,9 @@ export const useAgentsStore = create<AgentsStore>()(
         loadAgents: async (requestedDirectory?: string | null) => {
           const configDirectory = resolveDirectory(requestedDirectory);
           const cacheKey = getAgentsCacheKey(configDirectory);
-          const isAmbient = cacheKey === getAgentsCacheKey(getConfigDirectory());
           const now = Date.now();
           const loadedAt = agentsLastLoadedAt.get(cacheKey) ?? 0;
-          const hasCachedAgents = (get().agentsByDirectory[cacheKey] ?? (isAmbient ? get().agents : [])).length > 0;
+          const hasCachedAgents = (get().agentsByDirectory[cacheKey] ?? []).length > 0;
 
           if (hasCachedAgents && now - loadedAt < AGENTS_LOAD_CACHE_TTL_MS) {
             return true;
@@ -471,8 +466,8 @@ export const useAgentsStore = create<AgentsStore>()(
           );
           const request = (async () => {
             set({ isLoading: true });
-            const previousAgents = get().agentsByDirectory[cacheKey] ?? (isAmbient ? get().agents : []);
-            const previousSignature = buildAgentsSignature(previousAgents);
+            const previousAgents = get().agentsByDirectory[cacheKey];
+            const previousSignature = previousAgents ? buildAgentsSignature(previousAgents) : null;
 
             for (let attempt = 0; attempt < 3; attempt++) {
               if (!isCurrentLoad()) return false;
@@ -524,7 +519,7 @@ export const useAgentsStore = create<AgentsStore>()(
                     } catch (err) {
                       console.warn(`[AgentsStore] Failed to fetch config for agent ${agent.name}:`, err);
                     }
-                    return agent;
+                    return { ...agent, native: previousAgents?.find((entry) => entry.name === agent.name)?.native };
                   })
                 );
 
@@ -536,7 +531,7 @@ export const useAgentsStore = create<AgentsStore>()(
                       agentsByDirectory: { ...state.agentsByDirectory, [cacheKey]: agentsWithScope },
                       isLoading: false,
                     };
-                    if (isAmbient) next.agents = agentsWithScope;
+                    if (cacheKey === getAgentsCacheKey(getConfigDirectory())) next.agents = agentsWithScope;
                     return next;
                   });
                 } else {
@@ -587,7 +582,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
         createAgent: async (config: AgentConfig, requestedDirectory?: string | null) => {
           try {
-            console.log('[AgentsStore] Creating agent:', config.name);
+            const runtimeActive = captureRuntimeInstance();
 
             const agentConfig: Record<string, unknown> = {
               mode: config.mode || 'subagent',
@@ -602,8 +597,6 @@ export const useAgentsStore = create<AgentsStore>()(
             if (config.request) agentConfig.request = config.request;
             if (config.permissions?.length) agentConfig.permissions = config.permissions;
             if (config.scope) agentConfig.scope = config.scope;
-
-            console.log('[AgentsStore] Agent config to save:', agentConfig);
 
             const configDirectory = resolveDirectory(requestedDirectory);
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
@@ -622,7 +615,7 @@ export const useAgentsStore = create<AgentsStore>()(
               const message = payload?.error || 'Failed to create agent';
               throw new Error(message);
             }
-
+            if (!runtimeActive()) return { ok: false };
             invalidateAgentsLoadCache(configDirectory);
 
             if (payload?.requiresManualRestart) {
@@ -631,7 +624,7 @@ export const useAgentsStore = create<AgentsStore>()(
             }
 
             const loaded = await get().loadAgents(configDirectory);
-            if (loaded) {
+            if (loaded && runtimeActive()) {
               emitConfigChange("agents", { source: CONFIG_EVENT_SOURCE });
             }
             return { ok: loaded };
@@ -641,7 +634,7 @@ export const useAgentsStore = create<AgentsStore>()(
           }
         },
 
-        updateAgent: async (name: string, config: Partial<AgentConfig>, requestedDirectory?: string | null) => {
+        updateAgent: async (name: string, config: Partial<AgentConfig>, requestedDirectory?: string | null, guard?: AgentOverrideGuard) => {
           try {
             const agentConfig: Record<string, unknown> = {};
 
@@ -665,10 +658,11 @@ export const useAgentsStore = create<AgentsStore>()(
                 'Content-Type': 'application/json',
                 ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
               },
-              body: JSON.stringify(agentConfig)
+              body: JSON.stringify({ ...agentConfig, ...guard })
             });
 
             const payload = await response.json().catch(() => null);
+            if (payload?.conflict === true) return { ok: false, conflict: true };
             if (!response.ok) {
               const message = payload?.error || 'Failed to update agent';
               throw new Error(message);
@@ -678,7 +672,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
             if (payload?.requiresManualRestart) {
               upsertOptimisticAgentLocal(set, get, name, config);
-              return { ok: true, requiresManualRestart: true };
+              return { ok: true, written: true, revision: payload.revision, requiresManualRestart: true };
             }
 
             const [loaded] = await Promise.all([
@@ -688,7 +682,7 @@ export const useAgentsStore = create<AgentsStore>()(
             if (loaded) {
               emitConfigChange("agents", { source: CONFIG_EVENT_SOURCE });
             }
-            return { ok: loaded };
+            return { ok: loaded, written: true, revision: payload?.revision };
           } catch (error) {
             console.error('Failed to update agent:', error);
             throw error;
@@ -696,6 +690,7 @@ export const useAgentsStore = create<AgentsStore>()(
         },
 
         deleteAgent: async (name: string, scope?: AgentScope, requestedDirectory?: string | null) => {
+          const targetActive = captureSettingsTarget('opencode');
           try {
             const configDirectory = resolveDirectory(requestedDirectory);
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
@@ -717,7 +712,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
             invalidateAgentsLoadCache(configDirectory);
 
-            if (get().selectedAgentName === name) {
+            if (targetActive() && get().selectedAgentName === name) {
               set({ selectedAgentName: null });
             }
 
@@ -726,7 +721,7 @@ export const useAgentsStore = create<AgentsStore>()(
             };
 
             if (payload?.requiresManualRestart) {
-              removeLocal();
+              if (targetActive()) removeLocal();
               return { ok: true, requiresManualRestart: true };
             }
 

@@ -1,5 +1,5 @@
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
-import { canZoneExpand, getZoneView, resolveZoneActiveTabId, zoneOfMode, type ContextZone } from './zones';
+import { canZoneExpand, getZoneView, railDockOf, resolveZoneActiveTabId, zoneOfMode, type ContextZone } from './zones';
 
 const ZONE_PREFERENCE: readonly ContextZone[] = ['right', 'left', 'bottom'];
 
@@ -14,8 +14,8 @@ export const toggleExpandedContextZone = (directory: string | null): void => {
   const panel = state.contextPanelByDirectory[key];
   const expandable = (zone: ContextZone): boolean => canZoneExpand(panel, state, zone);
 
-  const expanded = panel ? ZONE_PREFERENCE.find((zone) => expandable(zone) && getZoneView(panel, zone).expanded) : undefined;
-  if (expanded) {
+  const expanded = state.expandedContextZone;
+  if (expanded && expandable(expanded)) {
     state.toggleContextPanelExpanded(key, expanded);
     return;
   }
@@ -27,15 +27,16 @@ export const toggleExpandedContextZone = (directory: string | null): void => {
     return;
   }
 
-  const rightTabId = panel
-    ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, 'right', getZoneView(panel, 'right').activeTabId)
+  const railZone = railDockOf(state.contextSurfaceZones);
+  const railTabId = panel
+    ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, railZone, getZoneView(panel, railZone).activeTabId)
     : null;
-  if (rightTabId) state.setActiveContextPanelTab(key, rightTabId);
+  if (railTabId) state.setActiveContextPanelTab(key, railTabId);
   else state.openContextSurface(key, 'git');
-  const zone = rightTabId ? 'right' : zoneOfMode(state.contextSurfaceZones, 'git');
+  const zone = railTabId ? railZone : zoneOfMode(state.contextSurfaceZones, 'git');
   const opened = useUIStore.getState();
   const openedPanel = opened.contextPanelByDirectory[key];
-  if (openedPanel && canZoneExpand(openedPanel, opened, zone) && !getZoneView(openedPanel, zone).expanded) {
+  if (openedPanel && canZoneExpand(openedPanel, opened, zone) && opened.expandedContextZone !== zone) {
     opened.toggleContextPanelExpanded(key, zone);
   }
 };

@@ -14,6 +14,7 @@ export interface SourceControlIdentity {
   instance: string;
   instanceSshUrl?: string;
   instanceAliases?: string[];
+  insecureHttpConfirmed?: boolean;
 }
 
 export interface SourceControlRepositoryEndpoint {
@@ -267,7 +268,7 @@ export const isKnownMergeMethod = (value: string): value is MergeMethod => MERGE
 
 export interface SourceControlAuthMethodCapability {
   available: boolean;
-  reason?: 'not-gitlab' | 'unsupported' | 'invalid-client' | 'cli-unavailable' | 'provider-error' | 'runtime-unsupported';
+  reason?: 'not-gitlab' | 'unsupported' | 'invalid-client' | 'cli-unavailable' | 'provider-error' | 'runtime-unsupported' | 'not-checked';
 }
 
 export interface Project extends SourceControlIdentity {

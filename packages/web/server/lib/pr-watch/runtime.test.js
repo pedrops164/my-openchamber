@@ -246,6 +246,83 @@ describe('createPrWatchRuntime', () => {
     expect(tracked.interest.size).toBe(0);
   });
 
+  it('tells the session when the pull request could not be read for 30 minutes, and ends the wait', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = ARM_AT;
+    const minutes = async (count) => {
+      for (let minute = 0; minute < count; minute += 1) {
+        clock += 60_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+      }
+    };
+    const { tracked, readers, move } = createTracked();
+    const { runtime, openCode } = await createRuntime({ now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+
+    await minutes(20);
+    move(pull(), clock);
+    await minutes(29);
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+
+    await minutes(1);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0]).toMatchObject({
+      description: 'Pull request #7: OpenChamber could not read it for 30 minutes',
+      metadata: { source: PR_WATCH_SOURCE, events: ['unreadable'] },
+    });
+    expect(openCode.state.admitted[0].text).toContain('Check it yourself');
+    expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
+    expect(tracked.interest.size).toBe(0);
+  });
+
+  it('counts the 30 minutes again after the computer slept, so a long sleep alone ends nothing', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = ARM_AT;
+    const tick = async (wallMinutes) => {
+      clock += wallMinutes * 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+    };
+    const { tracked, readers } = createTracked();
+    const { runtime, openCode } = await createRuntime({ now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+
+    await tick(120);
+    for (let minute = 0; minute < 29; minute += 1) await tick(1);
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+    await tick(1);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].metadata.events).toEqual(['unreadable']);
+  });
+
+  it('counts the 30 minutes without a read from a restart, not from when the wait began', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const dataDir = await makeDataDir();
+    const openCode = createOpenCode();
+    const one = await createRuntime({ dataDir, openCode, now: () => ARM_AT });
+    const first = createTracked();
+    one.runtime.attach({ trackedItems: first.tracked, readers: first.readers });
+    await one.runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+    one.runtime.stop();
+    await one.runtime.flush();
+
+    let clock = ARM_AT + 3 * 60 * 60_000;
+    const { tracked, readers } = createTracked();
+    const { runtime } = await createRuntime({ dataDir, openCode, now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.load();
+    for (let minute = 0; minute < 29; minute += 1) {
+      clock += 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+    clock += 60_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].metadata.events).toEqual(['unreadable']);
+  });
+
   it('hands a wake that routeWake takes to it instead of the session, and ends the watch', async () => {
     const { tracked, readers, move } = createTracked();
     const routed = [];
@@ -853,5 +930,83 @@ describe('createPrWatchRuntime', () => {
     await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_8 });
     await expect(runtime.unwatch(SESSION)).resolves.toEqual({ watching: [], stopped: true });
     expect(tracked.interest.size).toBe(0);
+  });
+
+  it('gates persisted wake delivery until hub connect, resets failures, and preserves wake.notBefore grace', async () => {
+    const dataDir = await makeDataDir();
+    let clock = 100_000;
+    await fs.writeFile(path.join(dataDir, 'pr-watch.json'), JSON.stringify({
+      version: 1,
+      revision: 1,
+      watches: [
+        {
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          url: URL_7,
+          item: { provider: 'github', kind: 'pull', owner: 'acme', repo: 'app', number: 7 },
+          startedAt: clock - 1_000,
+          baselineAt: clock - 1_000,
+          last: { state: 'open', headSha: 'a1', checks: 'failure', merge: 'clean', activity: 0, title: 'Fix' },
+          wake: { events: ['checks-failed'], messageID: null, failedChecks: [], authors: [] },
+        },
+        {
+          sessionID: 'ses_grace_1',
+          directory: DIRECTORY,
+          url: URL_8,
+          item: { provider: 'github', kind: 'pull', owner: 'acme', repo: 'app', number: 8 },
+          startedAt: clock - 1_000,
+          baselineAt: clock - 1_000,
+          last: { state: 'merged', headSha: 'a2', checks: 'success', merge: 'clean', activity: 0, title: 'Merged' },
+          wake: { events: ['merged'], messageID: null, failedChecks: [], authors: [], notBefore: clock + 180_000 },
+        },
+      ],
+    }));
+
+    const openCode = createOpenCode();
+    let failNext = true;
+    const baseFetch = openCode.fetchImpl;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (failNext && new URL(url).pathname.endsWith('/synthetic')) {
+        failNext = false;
+        return new Response(JSON.stringify({ error: 'unavailable' }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+      return baseFetch(url, init);
+    });
+    let connected = false;
+    let statusHandler = () => {};
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+    };
+    const runtime = createPrWatchRuntime({
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: openCode.fetchImpl,
+      now: () => clock,
+      quietMs: 0,
+      retryDelayMs: () => 60_000,
+    });
+    runtimes.push(runtime);
+    runtime.start(hub);
+    await runtime.load();
+    expect(runtime.snapshot().revision).toBeGreaterThanOrEqual(clock);
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+
+    // First connect fails once (entering 60s backoff); second connect resets failures and delivers immediately.
+    connected = true;
+    statusHandler({ type: 'connect' });
+    expect(await until(() => openCode.fetchImpl.mock.calls.length === 1)).toBe(true);
+    expect(openCode.state.admitted).toHaveLength(0);
+
+    statusHandler({ type: 'connect' });
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].sessionID).toBe(SESSION);
+    // The merged watch with future wake.notBefore must still wait out its merge cleanup grace.
+    expect(await until(() => runtime.snapshot().watches.length === 1)).toBe(true);
+    expect(runtime.snapshot().watches.map((entry) => entry.sessionID)).toEqual(['ses_grace_1']);
   });
 });

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { IconName } from '@/components/icon/icons';
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { computeCenterDropTargets, computeZoneDropFrames, computeZoneDropTargets, hitTestZoneDropTargets, type ZoneDropTargets, type ZonePoint, type ZoneRect } from '@/lib/workspace/zoneDropTargets';
 import { shownContextModes, type ContextZone } from '@/lib/workspace/zones';
@@ -8,6 +9,8 @@ import { isRightToLeft } from '@/lib/i18n';
 type ActiveZoneDrag = {
   mode: ContextPanelMode;
   label: string;
+  icon?: IconName;
+  iconSrc?: string;
   from: ContextZone;
   targets: ZoneDropTargets;
   frames: ZoneDropTargets;
@@ -36,15 +39,16 @@ export const beginZoneDrag = (drag: Omit<ActiveZoneDrag, 'targets' | 'frames'>):
   const chatColumn = rectOf(document.querySelector('[data-workspace-chat]'));
   if (!rowElement || !row || !chatColumn) return false;
   const bottomZone = document.querySelector('[data-context-zone="bottom"][data-context-panel-open="true"]');
+  const cards = { left: openZoneCard('left'), right: openZoneCard('right'), bottom: openZoneCard('bottom') };
+  const rtl = isRightToLeft(rowElement);
   const measured = document.querySelector('[data-workspace-center]')
     ? computeCenterDropTargets(row, chatColumn)
-    : computeZoneDropTargets(row, chatColumn, rectOf(bottomZone));
-  const targets = isRightToLeft(rowElement) ? { ...measured, left: measured.right, right: measured.left } : measured;
-  const frames = computeZoneDropFrames(targets, {
-    left: openZoneCard('left'),
-    right: openZoneCard('right'),
-    bottom: openZoneCard('bottom'),
-  });
+    : computeZoneDropTargets(row, chatColumn, {
+      left: Boolean(rtl ? cards.right : cards.left),
+      right: Boolean(rtl ? cards.left : cards.right),
+    }, rectOf(bottomZone));
+  const targets = rtl ? { ...measured, left: measured.right, right: measured.left } : measured;
+  const frames = computeZoneDropFrames(targets, cards);
   useZoneDragStore.setState({ drag: { ...drag, targets, frames }, hovered: null });
   return true;
 };

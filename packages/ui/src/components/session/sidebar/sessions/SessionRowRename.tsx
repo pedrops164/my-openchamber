@@ -8,6 +8,8 @@ import { cn } from '@/lib/utils';
 import { SessionTimelineRowBody } from './SessionTimelineRowBody';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import type { SessionRefLine } from './useSessionRefLines';
+import { useRowPlaceMark } from './rowPlace';
+import type { RowPlace } from '../types';
 
 type SessionRowRenameProps = {
   sessionRowKey: string;
@@ -19,7 +21,10 @@ type SessionRowRenameProps = {
   timelineProject: ProjectEntry | null;
   tooltipProjectLabel: string | null;
   tooltipBranchLabel: string | null;
-  branchInSpace: boolean;
+  branchPlace: RowPlace | null;
+  machineName: string | null;
+  leadingMarks: React.ReactNode;
+  leadFace: React.ReactNode;
   primaryRef: SessionRefLine | null;
   moreRefCount: number;
   goal: React.ReactNode;
@@ -41,7 +46,10 @@ export function SessionRowRename({
   timelineProject,
   tooltipProjectLabel,
   tooltipBranchLabel,
-  branchInSpace,
+  branchPlace,
+  machineName,
+  leadingMarks,
+  leadFace,
   primaryRef,
   moreRefCount,
   goal,
@@ -53,6 +61,7 @@ export function SessionRowRename({
   inputRef,
 }: SessionRowRenameProps): React.ReactNode {
   const { t } = useI18n();
+  const placeMark = useRowPlaceMark(branchPlace, machineName);
   const renameForm = (
     <form
       ref={formRef}
@@ -107,9 +116,10 @@ export function SessionRowRename({
           project={timelineProject}
           projectLabel={tooltipProjectLabel}
           title={renameForm}
+          titleMark={leadFace}
           titleClassName="text-foreground"
           branchLabel={tooltipBranchLabel}
-          spaceMark={branchInSpace ? t('sessions.sidebar.group.space') : null}
+          placeMark={placeMark}
           statusDot={null}
           pinnedMarker={null}
           timeSlot={null}
@@ -135,11 +145,11 @@ export function SessionRowRename({
   }
   return (
     <div
-          data-session-row-box=""
+      data-session-row-box=""
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
       className="group relative my-0.5 flex items-center gap-1.5 rounded-md py-[5px] pe-2.5"
     >
-      <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />
+      {leadingMarks}
       <div className="flex min-w-0 flex-1 flex-col gap-0">
         {renameForm}
       </div>

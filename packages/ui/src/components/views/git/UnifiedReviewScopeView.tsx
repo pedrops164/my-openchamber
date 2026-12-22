@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
 import { BranchComparisonSelector } from './BranchComparisonSelector';
+import { NestedRepoPicker } from './NestedRepoPicker';
 import { PullRequestListPanel } from './PullRequestListPanel';
 import { isSelectedPullRequest } from './pullRequestSelection';
 import { GIT_PANEL_REVIEW_MENU_STEP, REVIEW_SCOPE_TOOLBAR_FIT } from './gitPanelHeaderFit';
@@ -30,6 +31,8 @@ import { GitDiffFindBar } from './GitDiffFindBar';
 import { EMPTY_COMPARISON_DIFF } from '../diffView/diffData';
 import type { DiffData, DiffScope, FileEntry } from '../diffView/types';
 import { CommitListPanel } from './CommitListPanel';
+import { CommitViewSwitch } from './CommitViewSwitch';
+import { useCommitHistoryView } from './useCommitHistoryView';
 import { CommitDrillHeader } from './CommitDrillHeader';
 import { PullRequestDrillHeader } from './PullRequestDrillHeader';
 import { GitSidebarColumn } from './GitSidebarColumn';
@@ -60,6 +63,7 @@ interface UnifiedReviewScopeViewProps {
   effectiveDirectory: string | undefined;
   repositoryOptions?: string[];
   repositoryName?: string | null;
+  onSelectRepository?: (directory: string) => void;
   activeDiffScope: Exclude<DiffScope, 'working' | 'staged' | 'all'>;
   onScopeChange: (scope: PendingDiffScope, options?: { remember?: boolean }) => void;
   totalWorkingFileCount: number;
@@ -75,11 +79,9 @@ interface UnifiedReviewScopeViewProps {
     direction: 'up' | 'down';
   } | null;
   rootIsGitRepo: boolean | null;
+  repositoriesPending: boolean;
   nestedRepos: NestedRepoDiscovery | undefined;
 }
-
-const COMMIT_PAGE_SIZE = 50;
-
 
 export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   unreviewedOnly = false,
@@ -90,6 +92,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   effectiveDirectory,
   repositoryOptions,
   repositoryName,
+  onSelectRepository,
   activeDiffScope,
   onScopeChange,
   totalWorkingFileCount,
@@ -100,6 +103,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   onCommitActionSuccess,
   branchDivider = null,
   rootIsGitRepo,
+  repositoriesPending,
   nestedRepos,
 }) => {
   const { t } = useI18n();
@@ -129,7 +133,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const [drilledCommit, setDrilledCommit] = React.useState<string | null>(null);
   const [prDrilled, setPrDrilled] = React.useState(false);
   const [focusTarget, setFocusTarget] = React.useState<'drill' | 'list' | null>(null);
-  const [commitLimit, setCommitLimit] = React.useState(COMMIT_PAGE_SIZE);
+  const { commitLimit, loadMoreCommits, graphMode, setGraphMode } = useCommitHistoryView();
   const [liveRows, handleLiveRowChange] = useStackedLiveRows();
   const fetchPaths = React.useMemo(() => (isWide ? new Set(selectedFilePath ? [selectedFilePath] : []) : expandedFiles),
     [expandedFiles, isWide, selectedFilePath]);
@@ -178,6 +182,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     liveStackedFiles: isWide ? undefined : liveRows,
     t,
     commitLimit,
+    allRefs: graphMode,
     commentJump,
   });
 
@@ -213,8 +218,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     },
   });
 
-  const [prevScopeContext, setPrevScopeContext] = React.useState(`${activeDiffScope}:${effectiveDirectory ?? ''}`);
-  const scopeContext = `${activeDiffScope}:${effectiveDirectory ?? ''}`;
+  const scopeContext = `${activeDiffScope}:${(activeDiffScope === 'turn' ? rootDirectory : effectiveDirectory) ?? ''}`;
+  const [prevScopeContext, setPrevScopeContext] = React.useState(scopeContext);
   if (prevScopeContext !== scopeContext) {
     setPrevScopeContext(scopeContext);
     setDrilledCommit(null);
@@ -295,6 +300,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     rootDirectory,
     effectiveDirectory,
     rootIsGitRepo,
+    repositoriesPending,
     nestedRepos,
     repositoryOptions,
     files,
@@ -317,7 +323,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
       : activeDiffScope === 'pr' ? prDrilled && Boolean(selectedPr) : true);
 
   const commitsList = commitComparison.commits;
-  const loadMoreCommits = React.useCallback(() => setCommitLimit((limit) => limit + COMMIT_PAGE_SIZE), []);
 
   const selectedCommit = React.useMemo(
     () => commitsList.find((c) => c.hash === selectedCommitHash) ?? null,
@@ -592,6 +597,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
 
   const commitList = (
     <CommitListPanel
+      graphMode={graphMode}
       commits={commitsList}
       selectedHash={selectedCommitHash}
       loading={commitComparison.loading}
@@ -666,7 +672,14 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
       {commitActions.dialogs}
       <ContextPanelHeaderToolbar>
         <div ref={toolbarRef} className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pe-1">
-          {repositoryName ? (
+          {repositoryOptions && repositoryOptions.length > 1 && onSelectRepository ? (
+            <NestedRepoPicker
+              repositories={repositoryOptions}
+              selectedRepository={effectiveDirectory ?? null}
+              onSelectRepository={onSelectRepository}
+              repositoryRoot={rootDirectory}
+            />
+          ) : repositoryName ? (
             <span dir="ltr" data-git-header-repository="" className="min-w-0 shrink-[100] truncate typography-ui-label text-muted-foreground">{repositoryName}</span>
           ) : null}
           <ChangeScopeSelector
@@ -708,6 +721,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
             />
           ) : null}
           <div className="min-w-0 flex-1" />
+          {activeDiffScope === 'commit' && !commitDrilled && <CommitViewSwitch graph={graphMode} onChange={setGraphMode} />}
 
           {changeRequestReview && reviewProvider ? (
             <ReviewSubmitButton review={changeRequestReview} provider={reviewProvider} />

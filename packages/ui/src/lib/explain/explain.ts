@@ -1,13 +1,14 @@
 import { opencodeClient } from '@/lib/opencode/client';
 import { permissionModeForNewSession } from '@/stores/utils/permissionAutoAccept';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { useUIStore } from '@/stores/useUIStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { registerSessionDirectory } from '@/sync/sync-refs';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { BTW_BOUNDARY_INSTRUCTION, buildBtwInFlightNote, insertForkIntoDirectoryStore } from '@/lib/btw';
+import { BTW_BOUNDARY_INSTRUCTION, buildBtwInFlightNote } from '@/lib/btw';
+import { insertLiveSession } from '@/sync/live-session-writes';
 import { withBtwSessionMarker } from '@/lib/sessionBtwMetadata';
 import { resolveBtwSelection } from '@/stores/useBtwStore';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -131,7 +132,7 @@ export async function startExplainSession(input: StartExplainInput): Promise<Exp
       selections.saveAgentModelForSession(forked.id, input.agent, input.providerID, input.modelID);
       selections.saveAgentModelVariantForSession(forked.id, input.agent, input.providerID, input.modelID, input.variant);
     }
-    const permissionMode = permissionModeForNewSession(undefined, isSpaceDirectory(sessionDirectory), useUIStore.getState().permissionDefaultMode);
+    const permissionMode = permissionModeForNewSession(undefined, traitsOf(sessionDirectory).isolated, useUIStore.getState().permissionDefaultMode);
     if (permissionMode !== undefined) {
       const { usePermissionStore } = await import('@/stores/permissionStore');
       await usePermissionStore.getState().setSessionMode(forked.id, permissionMode)
@@ -142,7 +143,7 @@ export async function startExplainSession(input: StartExplainInput): Promise<Exp
     const boundaryMessageID = newestCloned.items[newestCloned.items.length - 1]?.info.id ?? null;
     const marked = await sessionActions.patchSessionMetadata(forked.id, sessionDirectory, (metadata) =>
       withBtwSessionMarker(metadata, input.parentSessionId, boundaryMessageID), expectedRuntimeKey);
-    insertForkIntoDirectoryStore(marked, sessionDirectory);
+    insertLiveSession(marked, sessionDirectory);
     void sessionActions.updateSessionTitle(forked.id, `explain: ${clip(input.anchor.text, TITLE_QUOTE_LENGTH)}`, {
       directory: sessionDirectory,
       expectedRuntimeKey,

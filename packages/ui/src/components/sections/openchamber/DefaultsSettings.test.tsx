@@ -87,12 +87,16 @@ mock.module('@/stores/useDirectoryStore', () => ({
     selector({ currentDirectory: '/test/project' }),
 }));
 const runtimeFetchCalls: string[] = [];
+let pluginDelivery = 'file';
 const runtimeFetchModule = await import('@/lib/runtime-fetch');
 mock.module('@/lib/runtime-fetch', () => ({
   ...runtimeFetchModule,
   runtimeFetch: async (url: string) => {
     runtimeFetchCalls.push(url);
-    return new Response(JSON.stringify({ authenticatedProviders: [] }), {
+    const body = url === '/api/config/external-opencode-plugin'
+      ? { delivery: pluginDelivery, pluginPath: null, globalConfigPath: null, inGlobalConfig: false, bridgeActive: false }
+      : { authenticatedProviders: [] };
+    return new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
     });
   },
@@ -127,18 +131,48 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
     providerId,
     modelId,
     onChange,
+    variant,
+    onVariantChange,
   }: {
     providerId: string;
     modelId: string;
     onChange: (providerId: string, modelId: string) => void;
-  }) => (
-    <button
-      type="button"
-      onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
-    >
-      {providerId}/{modelId}
-    </button>
-  ),
+    variant?: string;
+    onVariantChange?: (variant: string | undefined) => void;
+  }) => {
+    const provider = configState.providers.find((entry) => entry.id === providerId);
+    const model = provider?.models.find((entry) => entry.id === modelId);
+    const rawVariants = model?.variants;
+    const variantIds = Array.isArray(rawVariants)
+      ? rawVariants.map((entry) => entry.id)
+      : rawVariants
+        ? Object.keys(rawVariants)
+        : [];
+    const displayVariants = variant && !variantIds.includes(variant) ? [...variantIds, variant] : variantIds;
+    const formatVariant = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
+        >
+          {providerId}/{modelId}
+        </button>
+        {onVariantChange && displayVariants.length > 0 ? (
+          <div data-select-value={variant ?? '__default__'}>
+            {displayVariants.map((id) => (
+              <button key={id} type="button" onClick={() => onVariantChange(id)}>
+                {formatVariant(id)}
+              </button>
+            ))}
+            <button type="button" onClick={() => onVariantChange(undefined)}>
+              select-default
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  },
 }));
 mock.module('@/components/sections/commands/AgentSelector', () => ({
   AgentSelector: ({ onChange }: { onChange: (agentName: string) => void }) => (
@@ -156,12 +190,14 @@ mock.module('@/components/sections/shared/SettingsSection', () => ({
   SettingsSection: ({ description, children }: { description?: React.ReactNode; children: React.ReactNode }) => (
     <section>{description}{children}</section>
   ),
-  SettingsFieldRow: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SettingsFieldRow: ({ description, children }: { description?: React.ReactNode; children: React.ReactNode }) => (
+    <div>{description}{children}</div>
+  ),
   SettingsCheckboxRow: ({ children, label }: { children?: React.ReactNode; label?: React.ReactNode }) => (
     <div>{label}{children}</div>
   ),
-  SETTINGS_CUSTOM_TRIGGER_CLASS: '',
   SETTINGS_HELPER_CLASS: '',
+  SETTINGS_NUMBER_UNIT_CLASS: '',
   SETTINGS_SELECT_ROW_TRIGGER_CLASS: '',
   SETTINGS_OPTION_STACK_CLASS: '',
   SettingsChipGroup: () => null,
@@ -186,6 +222,7 @@ mock.module('@/components/ui/select', () => ({
   ),
   SelectContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SelectSeparator: () => null,
   SelectTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectValue: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
@@ -411,7 +448,8 @@ describe('DefaultsSettings', () => {
     });
 
     const smallSelect = host.querySelector('[data-select-value="__default__"]');
-    const selectMedium = smallSelect?.querySelector<HTMLButtonElement>('button');
+    const selectMedium = Array.from(smallSelect?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent === 'Medium');
     expect(selectMedium).toBeTruthy();
     await act(async () => {
       selectMedium?.click();
@@ -483,7 +521,9 @@ describe('DefaultsSettings', () => {
     const walkthroughSelect = host.querySelector('[data-select-value="__default__"]');
     expect(walkthroughSelect).toBeTruthy();
     await act(async () => {
-      walkthroughSelect?.querySelector<HTMLButtonElement>('button')?.click();
+      Array.from(walkthroughSelect?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        .find((button) => button.textContent === 'Medium')
+        ?.click();
       await Promise.resolve();
     });
     expect(updateCalls.some((call) => call.walkthroughModelVariant === 'medium')).toBe(true);
@@ -497,5 +537,30 @@ describe('DefaultsSettings', () => {
     expect(updateCalls.some((call) => (
       call.walkthroughModelOverride === 'sidecar/other' && call.walkthroughModelVariant === ''
     ))).toBe(true);
+  });
+
+  test('saves the session title model as an OpenChamber setting and says when new sessions cannot use it', async () => {
+    savedSettings = { smallModelUseDefault: true, titleModelOverride: 'sidecar/small', titleModelVariant: 'low' };
+    configState.providers = [{ id: 'sidecar', models: [{ id: 'small', variants: [{ id: 'low' }] }, { id: 'other' }] }];
+    const renderPage = async () => {
+      await act(async () => { root.render(<DefaultsSettings />); });
+      for (let turn = 0; turn < 5; turn += 1) await act(async () => { await Promise.resolve(); });
+    };
+    const note = 'settings.openchamber.defaults.titleModel.renameOnly';
+
+    await renderPage();
+    expect(host.textContent).not.toContain(note);
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'sidecar/small')
+        ?.click();
+    });
+    expect(updateCalls.at(-1)).toEqual({ titleModelOverride: 'sidecar/other', titleModelVariant: '' });
+
+    pluginDelivery = 'none';
+    await act(async () => { root.render(null); });
+    await renderPage();
+    pluginDelivery = 'file';
+    expect(host.textContent).toContain(note);
   });
 });

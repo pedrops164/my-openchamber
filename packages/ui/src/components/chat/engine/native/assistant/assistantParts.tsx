@@ -1,14 +1,16 @@
 import type { ReactElement, RefObject } from 'react';
-import type { Part, ReasoningPart as ReasoningData, TextPart } from '@/lib/opencode/model';
-import { readSessionNoticePart } from '@/lib/opencode/session-notices';
+import type { Message, Part, ReasoningPart as ReasoningData, TextPart } from '@/lib/opencode/model';
+import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
 import { isShownInPlace } from '@/lib/opencode/tools';
-import { isInvisibleText } from '@/lib/invisibleText';
+import { replacesScriptRow, scriptCards } from '@/lib/opencode/script-cards';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { isToolRowShown } from '../../../lib/turns/activityRows';
 import type { MessageSlice } from '../../../lib/turns/timelineRows';
-import type { TurnGroupingContext } from '../../../lib/turns/types';
+import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
 import { ShownToolCard } from '../../../message/parts/ShownToolCard';
+import { McpAppViews } from '../../../message/parts/McpAppViews';
+import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
 import { isExpandableTool } from '../../../message/parts/toolRenderUtils';
 import type { StreamPhase, ToolPopupContent } from '../../../message/types';
 import { el, islandHost, patchChildren, syncAttribute } from '../dom';
@@ -18,9 +20,12 @@ import type { NativeContext } from '../types';
 import { createAssistantTextPart } from './assistantTextPart';
 import { createReasoningPart } from './reasoningPart';
 import { createSessionNotice } from './sessionNotice';
+import { TimelineNoticeView } from '../rows/timelineNotice';
+import { createPartMotions } from './partMotion';
 
 type PartsInput = {
     slice?: MessageSlice | null;
+    rollingPreview?: boolean;
     parts: readonly Part[];
     messageId: string;
     sessionId: string;
@@ -31,6 +36,17 @@ type PartsInput = {
 };
 
 type PartView = { node: ChildNode; dispose(): void };
+
+const reportEntries = new WeakMap<Message, ChatMessageEntry>();
+const reportEntry = (info: Message): ChatMessageEntry => {
+    let entry = reportEntries.get(info);
+    if (!entry) {
+        entry = { info, parts: [] };
+        reportEntries.set(info, entry);
+    }
+    return entry;
+};
+
 type AnswerSelection = {
     mark: HTMLElement;
     checked: boolean;
@@ -78,6 +94,7 @@ function syncSelectionMark(view: TextView, context: NativeContext, key: string |
 export function createAssistantParts(content: HTMLDivElement, end: Comment, onShowPopup: (content: ToolPopupContent) => void) {
     const parts = new Map<string, PartView>();
     const textRef: RefObject<HTMLDivElement | null> = { current: null };
+    const motions = createPartMotions<PartView>();
 
     return {
         textRef,
@@ -105,8 +122,9 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 let view = parts.get(key) as T | undefined;
                 if (!view) {
                     view = create();
-                    parts.set(key, view);
+                    motions.enter(view.node);
                 }
+                parts.set(key, view);
                 answer.push(view.node);
                 return view;
             }
@@ -172,17 +190,14 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     continue;
                 }
                 if (part.type === 'reasoning') {
-                    const ended = part.time?.end !== undefined || (streamPhase !== 'streaming' && streamPhase !== 'cooldown');
-                    if (!(ended && isInvisibleText(part.text))) {
-                        if (context.settings?.collapsibleThinkingBlocks ?? true) {
-                            const view = place(`reasoning:${part.id || index}`, () => createReasoningPart(messageId, part.id));
-                            if (!view.update(part, streamPhase, context)) {
-                                answer.pop();
-                                view.node.remove();
-                            }
-                        } else {
-                            reasoningText(`reasoning-text:${part.id || index}`, part);
+                    if (context.settings?.collapsibleThinkingBlocks ?? true) {
+                        const view = place(`reasoning:${part.id || index}`, () => createReasoningPart(messageId, part.id));
+                        if (!view.update(part, streamPhase, context)) {
+                            answer.pop();
+                            view.node.remove();
                         }
+                    } else {
+                        reasoningText(`reasoning-text:${part.id || index}`, part);
                     }
                     continue;
                 }
@@ -194,12 +209,26 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     if (view.element) answer.splice(answer.length - 1, 0, view.element);
                     continue;
                 }
+                const report = readSessionReportPart(part);
+                if (report) {
+                    const view = place(`report:${part.id}`, () => {
+                        const row = new TimelineNoticeView({ message: reportEntry(report), inline: true }, context);
+                        return { node: row.element, row, dispose: () => row.dispose() };
+                    });
+                    view.row.update({ message: reportEntry(report), inline: true }, context);
+                    continue;
+                }
                 if (!isToolRowShown(part)) continue;
                 if (isShownInPlace(part.tool, part.state)) {
                     island(`shown-tool:${part.id}`, part, () => <ShownToolCard part={part} onShowPopup={onShowPopup} />);
                     continue;
                 }
+                const cards = scriptCards(part);
                 const toolName = part.tool?.toLowerCase() ?? '';
+                if (replacesScriptRow(part, cards)) {
+                    for (const card of cards) island(`shown-tool:${card.id}`, card, () => <ShownToolCard part={card} onShowPopup={onShowPopup} />);
+                    continue;
+                }
                 if (isExpandableTool(toolName)) {
                     const props = { part, onShowPopup, animateTailText: false };
                     const view = place(`tool:${part.id}`, () => {
@@ -223,20 +252,23 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                         view.context = context;
                     }
                 }
+                if (hasMcpAppViews(part)) island(`mcp-app:${part.id}`, part, () => <McpAppViews part={part} />);
+                for (const card of cards) island(`shown-tool:${card.id}`, card, () => <ShownToolCard part={card} onShowPopup={onShowPopup} />);
             }
 
             for (const [id, view] of parts) {
                 if (seen.has(id)) continue;
-                view.dispose();
-                view.node.remove();
                 parts.delete(id);
+                motions.leave(view);
             }
             if (!placedActions && input.actions?.parentNode === content) input.actions.remove();
-            patchChildren(content, answer, end);
+            patchChildren(content, motions.arrange(answer), end);
+            motions.settle(input.rollingPreview);
             textRef.current = lastText;
             return lastTextIndex;
         },
         dispose() {
+            motions.dispose();
             for (const part of parts.values()) part.dispose();
             parts.clear();
         },

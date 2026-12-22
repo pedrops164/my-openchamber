@@ -75,7 +75,7 @@ function useCapabilities(context: SourceControlReadContext | null): SourceContro
     React.useEffect(() => {
         if (!context) return;
         let cancelled = false;
-        void sourceControl.capabilities(context)
+        void sourceControl.capabilities(context, context.directory, { noDeviceGrant: true })
             .then((capabilities) => { if (!cancelled) setState({ context, capabilities }); })
             .catch(() => undefined);
         return () => { cancelled = true; };
@@ -147,8 +147,8 @@ export const SourceBoardActions: React.FC<{
         void resolveComposerReferences([selectionOf(item)], {
             sourceControl,
             context: readContext,
-            readTrackerDetail: (provider, itemId) => (trackers
-                ? readTrackerItemDetail(trackers, provider, itemId)
+            readTrackerDetail: (provider, itemId, instance) => (trackers
+                ? readTrackerItemDetail(trackers, provider, itemId, instance)
                 : Promise.reject(new Error('Trackers are not available here'))),
             trackerName: (provider) => readTrackerDescriptor(provider).name,
         }).then(({ references, failures }) => {
@@ -722,6 +722,10 @@ const ItemStateMenuItems: React.FC<{
                     <DropdownMenuItem onSelect={() => void changeState('not_planned')}>
                         <Icon name="close-circle" className="size-4 shrink-0" />
                         {t('sourceBoard.actions.closeIssueNotPlanned')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void changeState('duplicate')}>
+                        <Icon name="file-copy" className="size-4 shrink-0" />
+                        {t('sourceBoard.actions.closeIssueDuplicate')}
                     </DropdownMenuItem>
                 </>
             ) : null}

@@ -18,7 +18,12 @@ for (const [name, value] of Object.entries({
 }
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { ProviderAuthMethodCards } = await import('./ProviderAuthMethodCards');
+const { toConfigDirectoryKey } = await import('@/stores/config/directories');
+const { useConfigStore } = await import('@/stores/useConfigStore');
+const { quotaScopeKey, quotaScopeOf, useQuotaStore } = await import('@/stores/useQuotaStore');
 const { ProviderAuthMethodsLoading } = await import('./ProviderAuthMethodsLoading');
 
 afterAll(async () => {
@@ -39,35 +44,45 @@ const consoleSignIn: SignInMethod = { id: 'console', type: 'oauth', label: 'Open
 const goKey: CredentialConnection = { type: 'credential', id: 'cred_key', label: 'OpenCode Go', method: 'key' };
 const consoleAccount: CredentialConnection = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
 
+const { createTestRuntimeAPIs, testThemeContext } = await import('@/contexts/testing/appContexts');
+const apis = createTestRuntimeAPIs({ runtime: { platform: 'vscode', isDesktop: false, isVSCode: true } });
+
 const render = async (input: {
+  integrationId?: string;
   showApiKey?: boolean;
   signInMethods?: SignInMethod[];
   credentials?: CredentialConnection[];
   activeId?: string | null;
   canAdd?: boolean;
   inUseWithoutCredential?: CredentialConnection['method'] | null;
+  renewingId?: string | null;
+  renewStates?: Readonly<Record<string, { status: 'renewed'; expires?: number } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
+  onRenew?: (account: CredentialConnection) => void;
 }) => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(
-    <I18nProvider>
+    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
       <ProviderAuthMethodCards
-        integrationId="opencode-go"
+        integrationId={input.integrationId ?? 'opencode-go'}
         showApiKey={input.showApiKey ?? true}
         keyMethod={{ type: 'key' }}
-        signInIntegrationId="opencode"
+        signInIntegrationId={input.integrationId ?? 'opencode'}
         signInMethods={input.signInMethods ?? [consoleSignIn]}
         credentials={input.credentials ?? []}
         accounts={input.credentials ? {
           activeId: input.activeId ?? null,
           unusedIds: new Set(),
           busyId: null,
+          renewingId: input.renewingId ?? null,
+          renewStates: input.renewStates,
           canSwitch: false,
           showActive: true,
           onActivate: () => {},
           onRename: () => {},
           onRemove: () => {},
+          onRenew: input.onRenew,
         } : undefined}
         canAdd={input.canAdd ?? true}
         inUseWithoutCredential={input.inUseWithoutCredential ?? null}
@@ -76,7 +91,7 @@ const render = async (input: {
         onKeySaved={() => {}}
         onSignedIn={() => {}}
       />
-    </I18nProvider>,
+    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
   ));
   cleanups.push(() => {
     act(() => root.unmount());
@@ -229,4 +244,109 @@ test('while sign-in methods load, the section holds the place of an open API key
   expect(reserved?.querySelectorAll('input').length).toBe(1);
   expect(loaded.querySelectorAll('input').length).toBe(1);
   expect(reserved?.querySelectorAll('*').length).toBe(loaded.querySelectorAll('*').length);
+});
+
+test('an OAuth account offers Check / renew, shows renewal results, and swaps to in-place Sign in again when renewal fails or is unsupported', async () => {
+  const renewedIds: string[] = [];
+  const view = await render({
+    credentials: [goKey, consoleAccount],
+    activeId: 'cred_console',
+    onRenew: (account) => { renewedIds.push(account.id); },
+  });
+
+  await view.click(view.card('OpenCode Console account'));
+  await view.click(view.button('Check / renew'));
+  expect(renewedIds).toEqual(['cred_console']);
+
+  const renewedView = await render({
+    credentials: [goKey, consoleAccount],
+    activeId: 'cred_console',
+    renewStates: { cred_console: { status: 'renewed' } },
+    onRenew: () => {},
+  });
+  await renewedView.click(renewedView.card('OpenCode Console account'));
+  expect(renewedView.host.textContent).toContain('Sign-in renewed.');
+  expect(renewedView.button('Check / renew')).not.toBe(undefined);
+
+  const expiredView = await render({
+    credentials: [goKey, consoleAccount],
+    activeId: 'cred_console',
+    renewStates: { cred_console: { status: 'needs_signin', methodID: 'console' } },
+    onRenew: () => {},
+  });
+  await expiredView.click(expiredView.card('OpenCode Console account'));
+  expect(expiredView.host.textContent).toContain('Sign-in expired. Sign in again.');
+  expect(expiredView.button('Check / renew')).toBe(undefined);
+  expect(expiredView.button('Sign in again')).not.toBe(undefined);
+
+  const unsupportedView = await render({
+    credentials: [goKey, consoleAccount],
+    activeId: 'cred_console',
+    renewStates: { cred_console: { status: 'unsupported', methodID: 'console' } },
+    onRenew: () => {},
+  });
+  await unsupportedView.click(unsupportedView.card('OpenCode Console account'));
+  expect(unsupportedView.host.textContent).toContain('This sign-in can\'t be renewed here.');
+  expect(unsupportedView.button('Sign in again')).not.toBe(undefined);
+
+  const failedView = await render({
+    credentials: [goKey, consoleAccount],
+    activeId: 'cred_console',
+    renewStates: { cred_console: { status: 'failed' } },
+    onRenew: () => {},
+  });
+  await failedView.click(failedView.card('OpenCode Console account'));
+  expect(failedView.host.textContent).toContain('Couldn\'t check sign-in. Try again.');
+  expect(failedView.button('Check / renew')).not.toBe(undefined);
+
+  const enterpriseView = await render({
+    credentials: [consoleAccount],
+    activeId: 'cred_console',
+    canAdd: false,
+    onRenew: () => {},
+  });
+  expect(enterpriseView.button('Check / renew')).toBe(undefined);
+
+  // Live needs_auth status overrides a stale local "renewed" state.
+  const staleRenewedView = await render({
+    credentials: [{ ...consoleAccount, status: { status: 'needs_auth', message: 'Session expired' } }],
+    activeId: 'cred_console',
+    renewStates: { cred_console: { status: 'renewed' } },
+    onRenew: () => {},
+  });
+  await staleRenewedView.click(staleRenewedView.card('OpenCode Console account'));
+  expect(staleRenewedView.host.textContent).toContain('Session expired');
+  expect(staleRenewedView.host.textContent).not.toContain('Sign-in renewed.');
+});
+
+test('only a refused Claude Code login in the home Claude Agent uses marks its row signed out', async () => {
+  const signedOut = 'Not signed in to Claude Code';
+  const previousQuota = useQuotaStore.getState().scopes;
+  const { settingsOnlyProviders } = useConfigStore.getState();
+  const open = async (loginExpired: 'claude-code' | 'opencode', configDir?: string) => {
+    const settings = configDir === undefined ? {} : { settings: { configDir } };
+    await act(async () => {
+      useQuotaStore.setState((state) => ({ scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), results: [{
+        providerId: 'claude', providerName: 'Claude', ok: false, configured: true, usage: null, fetchedAt: 1, loginExpired,
+      }] } } }));
+      useConfigStore.setState({ settingsOnlyProviders: { [toConfigDirectoryKey(null)]: [{ id: 'claude-agent', name: 'Claude Agent', activation: 'enabled', package: 'claude-agent', models: [], ...settings }] } });
+    });
+    const view = await render({
+      integrationId: 'claude-agent', showApiKey: false,
+      signInMethods: [{ id: 'claude-login', type: 'external', label: 'Claude Code login (claude auth login)' }],
+      credentials: [{ type: 'credential', id: 'cred_claude', label: 'Claude Agent', method: 'external' }],
+    });
+    expect(view.host.textContent).toContain('claude auth login');
+    return view.host.textContent;
+  };
+  try {
+    expect(await open('claude-code')).toContain(signedOut);
+    expect(await open('opencode')).not.toContain(signedOut);
+    expect(await open('claude-code', '/work/claude-home')).not.toContain(signedOut);
+  } finally {
+    await act(async () => {
+      useQuotaStore.setState({ scopes: previousQuota });
+      useConfigStore.setState({ settingsOnlyProviders });
+    });
+  }
 });

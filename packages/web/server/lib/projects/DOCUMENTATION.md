@@ -5,23 +5,48 @@
 Project directory activation and server-owned project config storage.
 `POST /api/openchamber/directory` validates a path, adds it to OpenChamber's
 project list if needed, and saves `activeProjectId` and `lastDirectory`.
-`{ create: true }` creates the directory before validation, including outside
-the previously active workspace. It does not restart OpenCode. If creation
-succeeds but validation or settings persistence fails, the directory remains;
-the route reports failure rather than removing files it may not own.
+`{ create: true }` creates the directory only when validation reports that it
+does not exist, including outside the previously active workspace, and then
+validates the created path. A path that validation refuses is never created.
+It does not restart OpenCode. If settings persistence fails after creation, the
+directory remains; the route reports failure rather than removing files it may
+not own.
 
-Server-owned storage for a project's per-user config file,
-`~/.config/openchamber/projects/<projectId>.json`. The file holds two
-families of keys with different writers, and this module is the only place
-that writes it:
+### Why validation runs before creation
 
-| Keys | Owner | Reached through |
-|---|---|---|
-| `version`, `scheduledTasks`, `scheduledWorktreeCleanups` | `project-config.js` (scheduled-task runtime) | `/api/projects/:projectId/scheduled-tasks/*` and internal cleanup recovery |
-| `setup-worktree`, `setup-worktree-wait`, `teardownWorktree`, `createWorktreeCommand`, `projectActions`, `projectActionsPrimaryId`, `draftStarters`, `notesTodosInRepository`, `projectPath` | `project-setup.js` via `readProjectSetup` / `updateProjectSetup` on the same runtime | `GET/PUT /api/projects/:projectId/config` (`routes.js`) |
+`{ create: true }` means "make this directory if it is missing", not "make it
+before checking it". The route validates first; only a `not-found` result
+creates the directory, and it creates the resolved path the validator reports
+as `requestedDirectory`, so creation and validation use the same resolution.
+The earlier order created first and validated second, so a refused path such as
+an isolated-space folder left a new directory behind, and `~/project` created a
+literal `~` folder in the server's working directory while validation expanded
+the same input under the home directory.
+
+Server-owned storage for a project's per-user config, in two files with
+different writers and different keys. This module is the only place that
+writes either:
+
+| File | Keys | Owner | Reached through |
+|---|---|---|---|
+| `~/.config/openchamber/projects/<projectId>.json`, one per checkout | `version`, `scheduledTasks`, `scheduledWorktreeCleanups`, `loopApprovals`, `notesTodosInRepository` | `project-config.js` (scheduled-task runtime) | `/api/projects/:projectId/scheduled-tasks/*` and internal cleanup recovery |
+| `~/.config/openchamber/projects/<identity>/setup.json`, one per repository identity | `setup-worktree`, `setup-worktree-wait`, `setupWorktreeMode`, `teardownWorktree`, `createWorktreeCommand`, `projectActions`, `projectActionsPrimaryId`, `draftStarters`, `hiddenSharedActionIds`, `sharedTrust`, `projectPath` | `project-setup.js` via `readProjectSetup` / `updateProjectSetup` on the same runtime | `GET/PUT /api/projects/:projectId/config` (`routes.js`) |
+
+`<identity>` is the stem of the project's identity id
+(`../project-identity`): every checkout of one repository shares one setup
+file, and a folder without a remote uses its own project id. Each file has its
+own write lock (in-process chain plus a `.lock` file beside it); a write that
+needs both takes the setup lock first, and resolves the identity once, before
+taking the lock, so a reconcile that remaps the project mid-write cannot split
+one mutation across two files. Before a project's first setup write
+the setup keys still sit in its checkout file, where older builds kept them:
+reads fall back to them, and the first write moves them into `setup.json` and
+removes them from the checkout file. `adoptPersonalSetup` joins one storage's
+setup into another's when a project's identity changes (lists joined by id,
+the target's value kept for every other key).
 
 Notes, todos, and plans moved out of this file to `packages/web/server/lib/project-context`.
-`notesTodosInRepository` (personal only, absent when off) tells that module to keep notes and todos in `<repo>/.openchamber/notes-todos.json`; `resolveNotesTodosFile` answers the path, and `updateProjectSetup` calls `onNotesTodosStorageChanged` when the value flips.
+`notesTodosInRepository` (personal only, absent when off, kept in the checkout file although `/config` reads and writes it with the setup) tells that module to keep notes and todos in `<repo>/.openchamber/notes-todos.json`; `resolveNotesTodosFile` answers the path, and `updateProjectSetup` calls `onNotesTodosStorageChanged` when the value flips.
 A project's environment variables and environment command are not in this file either: values can be secrets, so they live in `environment.json` (mode 0600, `packages/web/server/lib/environment`).
 
 A second, optional source is the team's shared file, `<repo>/.openchamber/project.json`
@@ -76,8 +101,9 @@ directory, and pinning it by real path would change the paths the panel shows.
 
 The file has two writers: `updateSharedProjectSetup` for the setup keys and
 `updateSharedProjectEntry` for one key it does not own (`magicPrompts`). Both
-take the project's write lock (the in-process chain and the
-`<projectsDir>/<id>.json.lock` file) and replace the file through a temporary
+take the checkout's write lock (the in-process chain and the
+`<projectsDir>/<id>.json.lock` file; `updateSharedProjectSetup` takes the
+setup lock first, because it also records trust) and replace the file through a temporary
 sibling, so a setup save and a prompt save never clobber each other. The lock
 covers only writers sharing one projects dir and project id; a server with
 another data dir, the VS Code extension host and a hand edit are last write wins.
@@ -172,12 +198,45 @@ would lose an intervening append. A malformed registry fails without repair.
 
 - `project-id.js` — `createProjectIdFromPath` / `projectPathFromId`: the path-derived id (`path_<base64url>`) that names the file, and the checkout path back from it. The shared UI derives the same id (`packages/ui/src/lib/projectId.ts`); both sides must agree. `projectConfigFileStemOf`: the stem that names the file and the sibling folder for an id, see the file name invariant below.
 - `project-config.js` — `createProjectConfigRuntime`: raw read, atomic write, the cross-process file lock (Electron and a CLI `serve` can share one projects dir), scheduled-task normalization, and the project-setup read/update.
+- `scheduled-task-schedule.ts` — `normalizeSchedule`: validates a daily, weekly, one-time or cron schedule from disk or a request body and fills a missing timezone.
 - `task-text-limits.ts` — the scheduled-task name (80) and prompt (20,000) limits. `upsertScheduledTask` checks them before normalizing a task for storage. A longer value is refused with an error naming the limit and the submitted task is not stored. Reads of a stored task still cut to the limit, so one old long task cannot hide the others.
 - `project-setup.js` — sanitizers, the shared-file parser (`parseSharedProjectConfig`, `normalizePlansDir`), the merge (`mergeProjectSetup`), and the personal view for the setup keys. Mirrored in the VS Code extension host (`packages/vscode/src/project-setup.ts`), which owns the same file when the webview has no OpenChamber server; keep the two in sync.
 - `routes.js` — directory activation and setup routes. `/api/openchamber/directory` and `/api/projects` are on the JSON-body allowlist in `server-frame/core-routes.js`. Both register before the generic OpenCode proxy. Web, Electron, hosted mobile, and Capacitor use the server route. VS Code handles the directory route locally through `api:openchamber/directory` and keeps its existing manager-owned directory selection.
 
 ## Invariants
 
+`importScheduledTask` updates an authored definition by ID under the
+checkout file lock and uses the project-config atomic writer. It checks the
+current revision and keeps local run state, cleanup choices and session
+targets. Imported tasks start disabled. `runsOn` records the device that
+enabled the definition, and `syncEnabled` preserves that device's intent on
+other devices without changing their local `enabled` flag. The task subscription
+announces authored changes and imports after the write.
+
+- The store knows this device's sync id only while account sync runs. Before
+  that and after a sign-out it has none. `belongsHere` names the plain tasks
+  that are provably this device's: one enabled here, one marked `takenOver`,
+  one whose `runsOn` is an id this machine has used, and one with neither
+  `runsOn` nor `syncEnabled`, which only a local save leaves (an import always
+  sets `syncEnabled`). A paused task naming any other device is never claimed.
+- Once the id is known, `listSyncTasks`, which every export and import reads
+  through, writes it into the `runsOn` of those tasks under the project lock
+  before returning. The claim patches only `runsOn` and `syncEnabled` on the
+  stored record.
+- `takenOver` marks a task that came from sync and was enabled, or ran as a
+  one-time task, here while the id was unknown. `runsOn` keeps the other device
+  until the claim. Pausing the task by hand before the claim drops the marker
+  and leaves the task with that device. A delivered one-time task keeps it, so
+  the first sync shows the task paused and owned by the device that ran it.
+- A same-named loop never adopts a `takenOver` task; the loop gets its own row.
+  The marker stays after the claim and goes when another device takes the task.
+- `ownsScheduledTask` accepts a plain task enabled here whatever its `runsOn`
+  says. Sync never claims a loop row, so for one only `runsOn` counts.
+- Client saves preserve the current run state when either the saved or stored
+  task says it is running. A stale toggle cannot erase an active run's owner
+  or restore a completed run. Only server state writes can set `runningOwner`.
+  Interrupted one-time runs are marked failed and consumed in one conditional
+  write under the project lock; an intervening save keeps its definition.
 - `project-id`, `project-config`, `project-setup`, `worktree-setup`, `session-directory`, `routes`, and `project-directory-runtime` have TypeScript
   implementations and retain their `.js` import specifiers. Setup contracts live
   in `contracts.ts`. Raw shared documents have arbitrary, unvalidated values;
@@ -195,6 +254,14 @@ would lose an intervening append. A malformed registry fails without repair.
 - **The client never composes the path.** `packages/ui/src/lib/openchamberConfig.ts` speaks only HTTP; the same code serves web, desktop, VS Code, and the phone, including a phone on a remote instance.
 - **`OPENCHAMBER_DATA_DIR` moves this directory too.** Every OpenChamber folder hangs off the one root; a custom root gets `projects/`, `themes/`, and `speech-models/` copied in from `~/.config/openchamber` once at startup (copied, not moved: a second instance beside the default one must not strip it) (`lib/data-dir-migration.js`). A scratch server started with its own data dir therefore never touches the real project configs.
 - An explicit project directory retains its pre-realpath spelling alongside the canonical directory because file-tree requests can name paths under a symlinked project root. With no explicit directory, the UI's `lastDirectory` precedes the sidebar's active project because navigation can leave that project selection stale. A server with no projects whose `lastDirectory` is empty or gone (a deleted chat folder, a recreated container) resolves to `noProjectDirectory`, the chats root OpenCode also runs projectless chats in, when the caller passes `{ orNoProjectDirectory: true }`. Only the agent and command config reads opt in, so an agent's permissions load on such a server. Writes keep the 400: a project-scoped save there would land in the chats root and report success. Filesystem workspace resolution stays out too, because it treats a resolved directory as a project and would drop its projectless limits.
+
+### Why a takeover is marked and not inferred from `enabled`
+
+A save reconciles loops before sync exports it. An adopted task leaves the sync
+listing, and when another task keeps that listing incomplete the deletion is
+held back, so the other device never learns and both run the task. Looking at
+`enabled` and `runsOn` would protect the task only until the claim rewrites
+`runsOn`, which happens before the upload and can wait there while offline.
 
 ## TypeScript boundaries
 

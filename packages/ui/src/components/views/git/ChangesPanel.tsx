@@ -15,6 +15,7 @@ import { savedListScrollOffset, useListScrollMemory } from '@/hooks/useListScrol
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { Icon } from '@/components/icon/Icon';
 import { ChangeRow } from './ChangeRow';
+import { ChangesGroupHeader } from './ChangesGroupHeader';
 import { ChangesTreeDirectoryRow, ChangesTreeFileRow } from './ChangesTreeRows';
 import { ProgressiveRows } from './ProgressiveRows';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
@@ -31,6 +32,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { longPressHandlers } from '@/lib/longPress';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
 import { useI18n } from '@/lib/i18n';
 import { revertFileQuestion } from './workingChangeGroups';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -76,6 +78,7 @@ interface ChangesPanelProps {
   memoryReady?: boolean;
   selectedKey?: string | null;
   alwaysTree?: boolean;
+  nestedInRepositories?: boolean;
 }
 
 const CHANGE_LIST_VIRTUALIZE_THRESHOLD = 1000;
@@ -118,6 +121,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   memoryReady,
   selectedKey = null,
   alwaysTree = false,
+  nestedInRepositories = false,
 }) => {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
@@ -127,8 +131,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     scrollRef.current = node;
     memoryBind(node);
   }, [memoryBind]);
-  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
-  const isTreeView = alwaysTree || gitChangesViewMode === 'tree';
+  const phoneViewMode = useUIStore(phoneChangesViewMode);
+  const isTreeView = alwaysTree || phoneViewMode === 'tree';
 
   const visibleGroups = React.useMemo(() => groups.filter((group) => group.entries.length > 0), [groups]);
 
@@ -181,18 +185,37 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     [visibleGroups]
   );
 
+  const repositoriesWithStaged = React.useMemo(() => {
+    if (!nestedInRepositories) return null;
+    const staged = new Set<string>();
+    for (const group of visibleGroups) {
+      if (group.statsScope === 'staged' && group.repository) {
+        staged.add(group.repository);
+      }
+    }
+    return staged;
+  }, [nestedInRepositories, visibleGroups]);
+
   const rows = React.useMemo<PanelRow[]>(() => {
     const result: PanelRow[] = [];
+    const depthOffset = nestedInRepositories ? 1 : 0;
 
     const pushExtra = (extra: ChangesPanelExtraRow) => result.push({ type: 'extra', key: `extra:${extra.key}`, node: extra.node });
 
     visibleGroups.forEach((group, groupIndex) => {
       rowsBefore?.get(group.id)?.forEach(pushExtra);
       if (hiddenGroups?.has(group.id)) return;
-      result.push({ type: 'header', key: `header:${group.id}`, groupIndex, first: result.length === 0 || result[result.length - 1]?.type === 'extra' });
-
-      if (collapsedGroups.has(group.id)) {
-        return;
+      const hideHeader = Boolean(
+        nestedInRepositories
+        && group.statsScope === 'working'
+        && group.repository
+        && !repositoriesWithStaged?.has(group.repository)
+      );
+      if (!hideHeader) {
+        result.push({ type: 'header', key: `header:${group.id}`, groupIndex, first: result.length === 0 || result[result.length - 1]?.type === 'extra' });
+        if (collapsedGroups.has(group.id)) {
+          return;
+        }
       }
 
       if (isTreeView) {
@@ -207,7 +230,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               key: `${group.id}:${row.key}`,
               groupIndex,
               file: row.file,
-              depth: row.depth,
+              depth: row.depth + depthOffset,
             });
           } else {
             result.push({
@@ -216,7 +239,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               groupIndex,
               directory: row.directory,
               label: row.label,
-              depth: row.depth,
+              depth: row.depth + depthOffset,
             });
           }
         });
@@ -229,7 +252,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           key: `${group.id}:file:${file.path}`,
           groupIndex,
           file,
-          depth: 0,
+          depth: depthOffset,
         });
       });
     });
@@ -240,7 +263,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     }
 
     return result;
-  }, [collapsedDirectories, collapsedGroups, hiddenGroups, isTreeView, onRevertAll, revertGroups, rowsAfter, rowsBefore, trees, visibleGroups]);
+  }, [collapsedDirectories, collapsedGroups, hiddenGroups, isTreeView, nestedInRepositories, onRevertAll, repositoriesWithStaged, revertGroups, rowsAfter, rowsBefore, trees, visibleGroups]);
 
   const rowCount = rows.length;
   const shouldVirtualize = rowCount >= CHANGE_LIST_VIRTUALIZE_THRESHOLD;
@@ -362,53 +385,23 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   }, [isPendingDirectoryReverting, onRevertDirectory, pendingDirectoryRevert]);
 
   const renderHeader = React.useCallback(
-    (group: ChangesGroupConfig, isFirst: boolean) => {
-      const collapsed = collapsedGroups.has(group.id);
-      const count = group.entries.length;
-      return (
-        <div
-          className={cn(
-            'sticky top-0 z-10 flex items-center gap-2 py-2',
-            alwaysTree && 'start-0 w-[100cqw]',
-            headerBackgroundClassName,
-            ROW_PADDING_CLASSNAME,
-            !isFirst && 'mt-1 border-t border-edge-muted'
-          )}
-        >
-          <ButtonTooltip sideOffset={8} label={group.actionAllLabel} className="shrink-0">
-            <button
-              type="button"
-              onClick={() => group.onActionAll(group.entries.map((entry) => entry.path))}
-              className={cn(
-                'flex shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]',
-                alwaysTree ? 'size-6' : 'size-5 typography-micro font-semibold',
-              )}
-              aria-label={group.actionAllLabel}
-            >
-              {alwaysTree ? <Icon name={group.actionSymbol === '+' ? 'add' : 'subtract'} className="size-3.5" /> : group.actionSymbol}
-            </button>
-          </ButtonTooltip>
-
-          <button
-            type="button"
-            onClick={() => toggleGroupCollapsed(group.id)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
-            aria-expanded={!collapsed}
-          >
-            <h3 className="truncate typography-ui-header font-semibold text-foreground">{group.title}</h3>
-            <span className="typography-meta text-muted-foreground">{count}</span>
-            <Icon
-              name="arrow-down-s"
-              className={cn(
-                'size-3.5 shrink-0 text-muted-foreground transition-transform',
-                collapsed && '-rotate-90 rtl:rotate-90'
-              )}
-            />
-          </button>
-        </div>
-      );
-    },
-    [alwaysTree, collapsedGroups, headerBackgroundClassName, toggleGroupCollapsed]
+    (group: ChangesGroupConfig, isFirst: boolean) => (
+      <ChangesGroupHeader
+        title={group.title}
+        count={group.entries.length}
+        actionSymbol={group.actionSymbol}
+        actionAllLabel={group.actionAllLabel}
+        collapsed={collapsedGroups.has(group.id)}
+        isFirst={isFirst}
+        alwaysTree={alwaysTree}
+        nestedInRepositories={nestedInRepositories}
+        headerBackgroundClassName={headerBackgroundClassName}
+        rowPaddingClassName={ROW_PADDING_CLASSNAME}
+        onActionAll={() => group.onActionAll(group.entries.map((entry) => entry.path))}
+        onToggleCollapsed={() => toggleGroupCollapsed(group.id)}
+      />
+    ),
+    [alwaysTree, collapsedGroups, headerBackgroundClassName, nestedInRepositories, toggleGroupCollapsed]
   );
 
   const renderDirectory = React.useCallback(
@@ -556,8 +549,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       const file = row.file;
       const reverting = revertingOf(group);
       const isReverting = reverting.paths.has(file.path) || reverting.everything;
+      const review = group.review
+        ? { reviewed: group.review.isReviewed(file.path), onToggle: () => group.review?.onToggle(file.path) }
+        : undefined;
       if (alwaysTree) {
-        const review = group.review;
         return (
           <ChangesTreeFileRow
             file={file}
@@ -575,7 +570,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 onRevert: () => void requestRevertFile(group, file.path),
                 reverting: isReverting,
               } : null,
-              review: review ? { reviewed: review.isReviewed(file.path), onToggle: () => review.onToggle(file.path) } : undefined,
+              review,
             }}
           />
         );
@@ -596,6 +591,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           nameOnly={isTreeView}
           showRevert={group.showRevertActions !== false}
           isSelected={selectedKey === `${group.id}:${file.path}`}
+          review={review}
         />
       );
     },

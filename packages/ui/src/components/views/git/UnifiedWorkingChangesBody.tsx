@@ -30,9 +30,10 @@ import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { useSettledFlag } from '@/hooks/useSettledFlag';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { ProgressiveRows } from './ProgressiveRows';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 
 type GitStatusFile = GitStatus['files'][number];
 
@@ -60,6 +61,7 @@ interface UnifiedWorkingChangesBodyProps {
   isWide: boolean;
   groups: WorkingChangesGroup[];
   repositories: RepositoryListing | null;
+  knownRepositories?: readonly string[];
   activeRepository: string | null;
   diffStatsOf: (repository: string) => GitStatus['diffStats'];
   hasPendingIndexMutation: boolean;
@@ -113,6 +115,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   isWide,
   groups,
   repositories,
+  knownRepositories: knownRepositoriesProp,
   activeRepository,
   diffStatsOf,
   hasPendingIndexMutation,
@@ -138,6 +141,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   onChangeUnreviewedOnly,
 }) => {
   const { t } = useI18n();
+  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
   const [collapsedGroups, setCollapsedGroups] = React.useState<ReadonlySet<string>>(NO_COLLAPSED);
   const [collapsedRepositories, setCollapsedRepositories] = React.useState<ReadonlySet<string>>(NO_COLLAPSED);
   const confirmDialog = useConfirmDialog();
@@ -224,12 +228,17 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     return byRepository;
   }, [revertGroups]);
   const revertEverything = React.useCallback(async () => {
-    for (const [repository, paths] of pathsByRepository) await onRevertAll(repository, [...paths]);
+    const isCurrentVisit = captureRuntimeInstance();
+    for (const [repository, paths] of pathsByRepository) {
+      if (!isCurrentVisit()) return;
+      await onRevertAll(repository, [...paths]);
+    }
   }, [onRevertAll, pathsByRepository]);
 
   const requestRevertAll = React.useCallback(async () => {
     const count = [...pathsByRepository.values()].reduce((total, paths) => total + paths.size, 0);
     if (count === 0) return;
+    const isCurrentVisit = captureRuntimeInstance();
     const confirmed = await confirmDialog.confirm({
       title: t('gitView.changes.revertAllDialogTitle'),
       message: revertIn
@@ -240,7 +249,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
       action: t('gitView.changes.revertAll'),
       destructive: true,
     });
-    if (confirmed) await revertEverything();
+    if (confirmed && isCurrentVisit()) await revertEverything();
   }, [confirmDialog, pathsByRepository, revertEverything, revertIn, t]);
 
   const revealGroup = React.useCallback((groupId: string) => {
@@ -250,8 +259,8 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   }, [groups]);
   const expandKey = React.useCallback((key: string) => onToggleExpandedKey(key, true), [onToggleExpandedKey]);
   const knownRepositories = React.useMemo(
-    () => repositories?.directories ?? (activeRepository ? [activeRepository] : []),
-    [activeRepository, repositories],
+    () => repositories?.directories ?? (knownRepositoriesProp && knownRepositoriesProp.length > 0 ? knownRepositoriesProp : (activeRepository ? [activeRepository] : [])),
+    [activeRepository, knownRepositoriesProp, repositories],
   );
   const selectRevealedEntry = React.useCallback((entry: WorkingEntry) => {
     if (unreviewedOnly && isReviewed(entry)) onChangeUnreviewedOnly?.(false);
@@ -266,7 +275,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     expand: expandKey,
     select: selectRevealedEntry,
     show: onRevealEntry,
-    wantRepository: repositories ? onWantRepository : undefined,
+    wantRepository: repositories || knownRepositories.length > 1 ? onWantRepository : undefined,
     expire: onFocusRequestExpired,
   });
   const commentLabelOf = (group: WorkingChangesGroup, path: string): string | undefined => (
@@ -381,22 +390,36 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     }
     return paths;
   }, [visibleGroups]);
-  const renderRepositoryRow = React.useCallback((row: ProjectRepository, follows: boolean) => (
-    <RepositoryRow
-      repository={row}
-      shownCount={shownCounts.get(row.directory)?.size ?? 0}
-      follows={follows}
-      expanded={!collapsedRepositories.has(row.directory)}
-      onToggle={toggleRepository}
-      onActivate={activate ?? ignore}
-    />
-  ), [activate, collapsedRepositories, shownCounts, toggleRepository]);
+  const unstagedByRepository = React.useMemo(() => {
+    const map = new Map<string, WorkingChangesGroup>();
+    for (const group of groups) {
+      if (group.statsScope === 'working' && group.entries.length > 0) {
+        map.set(group.repository, group);
+      }
+    }
+    return map;
+  }, [groups]);
 
-  const renderGroupHeader = (group: ChangesGroupConfig) => {
+  const renderRepositoryRow = React.useCallback((row: ProjectRepository, follows: boolean) => {
+    const unstaged = unstagedByRepository.get(row.directory);
+    return (
+      <RepositoryRow
+        repository={row}
+        shownCount={shownCounts.get(row.directory)?.size ?? 0}
+        follows={follows}
+        expanded={!collapsedRepositories.has(row.directory)}
+        onToggle={toggleRepository}
+        onActivate={activate ?? ignore}
+        onStageAll={unstaged ? () => unstaged.onActionAll(unstaged.entries.map((entry) => entry.path)) : undefined}
+      />
+    );
+  }, [activate, collapsedRepositories, shownCounts, toggleRepository, unstagedByRepository]);
+
+  const renderGroupHeader = (group: ChangesGroupConfig, nested = false) => {
     const isCollapsed = collapsedGroups.has(group.id);
     const paths = group.entries.map((entry) => entry.path);
     return (
-      <div className="flex h-8 items-center gap-1.5 px-2.5 select-none">
+      <div className={cn('flex items-center gap-1.5 select-none', nested ? 'h-7 ps-5 pe-2.5' : 'h-8 px-2.5')}>
         <StageActionButton
           symbol={group.actionSymbol}
           label={group.actionAllLabel}
@@ -408,7 +431,9 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
           onClick={() => toggleGroup(group.id)}
           className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-start hover:bg-interactive-hover"
         >
-          <span className="typography-ui-label font-semibold text-foreground">{group.title}</span>
+          <span className={cn(nested ? 'typography-micro font-medium text-muted-foreground' : 'typography-ui-label font-semibold text-foreground')}>
+            {group.title}
+          </span>
           <span className="typography-micro tabular-nums text-muted-foreground">{group.entries.length}</span>
           <Icon
             name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'}
@@ -555,7 +580,8 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
             memoryKey={`changes:${getRuntimeKey()}:${scopeDirectory}`}
             memoryReady
             selectedKey={resolvedSelection ? workingEntryKey(resolvedSelection) : null}
-            alwaysTree
+            alwaysTree={gitChangesViewMode === 'tree'}
+            nestedInRepositories={Boolean(repositories)}
             headerBackgroundClassName="bg-background"
             scrollSurface="var(--background)"
           />
@@ -578,10 +604,24 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     </div>
   );
 
+  const repositoriesWithStaged = React.useMemo(() => {
+    const staged = new Set<string>();
+    for (const group of visibleGroups) {
+      if (group.statsScope === 'staged') staged.add(group.repository);
+    }
+    return staged;
+  }, [visibleGroups]);
+  const isGroupHeaderHidden = (group: WorkingChangesGroup): boolean => (
+    Boolean(repositories) && group.statsScope === 'working' && !repositoriesWithStaged.has(group.repository)
+  );
+  const isGroupCollapsed = (group: WorkingChangesGroup): boolean => (
+    !isGroupHeaderHidden(group) && collapsedGroups.has(group.id)
+  );
+
   let expandedRows = 0;
   let rowIndex = 0;
   for (const group of visibleGroups) {
-    if (collapsedGroups.has(group.id) || collapsedRepositories.has(group.repository)) continue;
+    if (isGroupCollapsed(group) || collapsedRepositories.has(group.repository)) continue;
     for (const file of group.entries) {
       rowIndex += 1;
       if (expandedKeys.has(workingEntryKey(entryOf(group, file.path)))) expandedRows = rowIndex;
@@ -606,7 +646,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
           let shownRows = 0;
           const shownIn = new Map<string, GitStatusFile[]>();
           for (const group of visibleGroups) {
-            if (collapsedGroups.has(group.id) || collapsedRepositories.has(group.repository)) continue;
+            if (isGroupCollapsed(group) || collapsedRepositories.has(group.repository)) continue;
             const shown = group.entries.slice(0, Math.max(0, rowBudget));
             rowBudget -= shown.length;
             shownIn.set(group.id, shown);
@@ -617,10 +657,11 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
               {collapsedRepositories.has(block.repository) ? null : block.groups.map((group) => {
                 const isStaged = group.statsScope === 'staged';
                 const reverting = group.reverting?.paths ?? NO_REVERTING_PATHS;
+                const hideHeader = isGroupHeaderHidden(group);
                 return (
                   <div key={group.id} className="mb-1">
-                    {renderGroupHeader(group)}
-                    {collapsedGroups.has(group.id) ? null : (
+                    {hideHeader ? null : renderGroupHeader(group, Boolean(block.row))}
+                    {isGroupCollapsed(group) ? null : (
                       <div className="flex flex-col">
                         {(shownIn.get(group.id) ?? []).map((file) => {
                           const entry = entryOf(group, file.path);
@@ -677,7 +718,10 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     </div>
   );
 
-  if (repositories && groups.every((group) => group.entries.length === 0)) {
+  if (groups.every((group) => group.entries.length === 0)) {
+    if (!repositories) {
+      return <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4">{emptySlot}</div>;
+    }
     return (
       <ScrollableOverlay outerClassName="flex-1 min-h-0" className="px-4 pb-4" disableHorizontal preventOverscroll>
         <div className="mx-auto w-full max-w-md pt-1">

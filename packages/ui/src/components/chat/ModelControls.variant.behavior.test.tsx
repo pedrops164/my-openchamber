@@ -344,6 +344,7 @@ mock.module('@/stores/useConfigStore', () => ({
   selectKnownAgent: (state: ConfigState, name: string) =>
     state.agents.find((agent) => agent.name === name) ?? knownElsewhere.agents.find((agent) => agent.name === name),
 }));
+const { useSelectionStore: realSelectionStore } = await import('@/sync/selection-store');
 mock.module('@/sync/selection-store', () => ({ useSelectionStore }));
 mock.module('@/sync/session-ui-store', () => ({ useSessionUIStore }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore }));
@@ -396,14 +397,19 @@ mock.module('@/components/ui/tooltip', () => ({
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/components/model-picker/ModelPickerList', () => ({
-  ModelPickerList: ({ onSelect, onActiveKeyDown }: React.ComponentProps<typeof import('@/components/model-picker/ModelPickerList').ModelPickerList>) => (
-    <div
-      data-testid="model-picker-host"
-      onKeyDown={(event) => onActiveKeyDown?.(event, { providerID: PROVIDER_ID, modelID: MODEL_ID, model })}
-    >
-      <button onClick={() => onSelect({ providerID: PROVIDER_ID, modelID: MODEL_ID, model })}>{MODEL_ID}</button>
-    </div>
-  ),
+  ModelPickerList: ({ onSelect, onActiveKeyDown, renderRowEnd, selectedModel }: React.ComponentProps<typeof import('@/components/model-picker/ModelPickerList').ModelPickerList>) => {
+    const entry = { providerID: PROVIDER_ID, modelID: MODEL_ID, model };
+    const isSelected = selectedModel?.providerID === PROVIDER_ID && selectedModel.modelID === MODEL_ID;
+    return (
+      <div
+        data-testid="model-picker-host"
+        onKeyDown={(event) => onActiveKeyDown?.(event, entry)}
+      >
+        <button onClick={() => onSelect(entry)}>{MODEL_ID}</button>
+        {renderRowEnd?.(entry, { isHighlighted: true, isSelected })}
+      </div>
+    );
+  },
   ModelPickerCardBody: () => null,
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useIsVSCodeRuntime: () => false }));
@@ -414,6 +420,7 @@ mock.module('@/lib/startupTrace', () => ({ markStartupTrace: () => undefined }))
 
 const { ModelControls } = await import('./ModelControls');
 const { ChatColumnSessionContext } = await import('./chatColumnSession');
+const { translateWireEvent } = await import('@/lib/opencode/events');
 const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
 const enDict = useI18nStore.getState().dictionary;
 const { dict: zhCnDict } = await import('@/lib/i18n/messages/zh-CN');
@@ -745,8 +752,7 @@ describe('ModelControls effort restore', () => {
         override: undefined,
         inherited: 'high',
       });
-      // The tooltip names it as remembered, not as the model's configured default.
-      expect(dom.container.textContent).toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-label')?.textContent?.trim()).toBe('High');
     } finally {
       await cleanup();
     }
@@ -763,8 +769,7 @@ describe('ModelControls effort restore', () => {
     const { dom, cleanup } = await renderModelControls();
     try {
       expect(useConfigStore.getState().currentVariant).toBe('low');
-      expect(dom.container.textContent).toContain("this model's default");
-      expect(dom.container.textContent).not.toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-label')?.textContent?.trim()).toBe('Low');
     } finally {
       await cleanup();
     }
@@ -828,12 +833,32 @@ describe('ModelControls effort restore', () => {
   test('choosing a level in the picker remembers it without a send', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
     useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+    useUIStore.setState({ isModelSelectorOpen: true });
 
     const { dom, cleanup } = await renderModelControls();
     try {
-      await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-      const highButton = Array.from(dom.container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'High');
-      await act(async () => highButton?.click());
+      // Variants order: Default -> low -> high; two clicks on the row's thinking chip select high immediately.
+      const thinkingButton = () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]');
+      await act(async () => thinkingButton()?.click());
+      await act(async () => thinkingButton()?.click());
+
+      expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
+      expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('choosing a level in the thinking menu next to the model applies it', async () => {
+    useSessionUIStore.setState({ currentSessionId: null });
+    useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+
+    const { dom, cleanup } = await renderModelControls();
+    try {
+      const variantTrigger = dom.container.querySelector('.model-controls__variant-trigger');
+      expect(variantTrigger?.closest('.model-controls__model-trigger')).toBeNull();
+      const highItem = Array.from(dom.container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'High');
+      await act(async () => highItem?.click());
 
       expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
       expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' });
@@ -844,15 +869,13 @@ describe('ModelControls effort restore', () => {
 
   test('choosing Default in the picker remembers it as a real choice', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
-    useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+    useConfigStore.setState({ currentVariantSelection: { override: 'high', inherited: undefined } });
+    useUIStore.setState({ isModelSelectorOpen: true });
 
     const { dom, cleanup } = await renderModelControls();
     try {
-      await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-      const defaultButton = Array.from(dom.container.querySelectorAll('button'))
-        .filter((button) => button.textContent?.trim() === 'Default')
-        .at(-1);
-      await act(async () => defaultButton?.click());
+      // From high, one click wraps back to Default and persists it as an explicit choice.
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]')?.click());
 
       expect(useConfigStore.getState().currentVariantSelection.override).toBeNull();
       expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: null });
@@ -1146,13 +1169,22 @@ describe('ModelControls effort restore', () => {
         expect(saveModel.mock.calls.at(-1)).toEqual([btwSessionId, PROVIDER_ID, MODEL_ID]);
         expect(saveAgentModel.mock.calls.at(-1)).toEqual([btwSessionId, 'plan', PROVIDER_ID, MODEL_ID]);
 
-        await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-        // On mobile the trigger itself reads "Default" too; the last one is the
-        // panel entry that actually picks it.
-        const defaultButton = Array.from(dom.container.querySelectorAll('button'))
-          .filter((button) => button.textContent?.trim() === 'Default')
-          .at(-1);
-        await act(async () => defaultButton?.click());
+        if (isMobile) {
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
+          // On mobile the trigger itself reads "Default" too; the last one is the
+          // panel entry that actually picks it.
+          const defaultButton = Array.from(dom.container.querySelectorAll('button'))
+            .filter((button) => button.textContent?.trim() === 'Default')
+            .at(-1);
+          await act(async () => defaultButton?.click());
+        } else {
+          // On desktop, thinking cycles via the clickable chip inside the model picker.
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+          const clicksToDefault = variant === 'low' ? 2 : 3;
+          for (let step = 0; step < clicksToDefault; step += 1) {
+            await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]')?.click());
+          }
+        }
         expect(saveVariant.mock.calls.at(-1)).toEqual([btwSessionId, 'plan', PROVIDER_ID, MODEL_ID, null]);
         // A BTW picker sees the model's memory but never rewrites it.
         expect(useUIStore.getState().lastUsedEfforts).toEqual({});
@@ -1401,6 +1433,46 @@ describe('ModelControls effort restore', () => {
         await cleanup();
       }
     });
+
+    for (const queuedHere of [true, false]) {
+      test(`a switch to High ${queuedHere ? 'by a compaction queued here keeps' : 'made elsewhere replaces'} a Low effort picked since`, async () => {
+        const { isSessionModelSwitched, markSessionModelFollowed } = useSelectionStore.getState();
+        const real = realSelectionStore.getState();
+        real.clearSessionSelections(SESSION_ID);
+        useSelectionStore.setState({
+          isSessionModelSwitched: real.isSessionModelSwitched,
+          markSessionModelFollowed: real.markSessionModelFollowed,
+          // Spies of earlier tests survive `mockRestore` on later state objects and would swallow this write.
+          saveAgentModelVariantForSession: (_session, _agent, _provider, _model, variant) => useSelectionStore.setState({ savedVariant: variant }),
+        });
+        const record = { id: SESSION_ID, agent: AGENT, model: { providerID: PROVIDER_ID, id: MODEL_ID, variant: 'low' } };
+        setSessionRecord(record);
+        const { cleanup } = await renderModelControls();
+        try {
+          if (queuedHere) real.markSessionModelQueued(SESSION_ID, `${PROVIDER_ID}/${MODEL_ID}#high`);
+          await act(async () => {
+            useSelectionStore.getState().pickSessionModel(SESSION_ID, PROVIDER_ID, MODEL_ID);
+            useSelectionStore.setState({ savedVariant: 'low' });
+            useConfigStore.getState().setCurrentVariantOverride('low', undefined);
+          });
+
+          const [event] = translateWireEvent({
+            id: 'evt_00000000switch', created: 2, type: 'session.model.selected', durable: { aggregateID: SESSION_ID, seq: 2, version: 1 },
+            data: { sessionID: SESSION_ID, model: { providerID: PROVIDER_ID, id: MODEL_ID, variant: 'high' } },
+          });
+          if (event?.type !== 'session.patched' || !event.properties.patch.model) throw new Error('expected a session model patch');
+          const switched = event.properties.patch.model;
+          await act(async () => setSessionRecord({ ...record, model: switched }));
+
+          expect(useConfigStore.getState().currentVariant).toBe(queuedHere ? 'low' : 'high');
+          expect(useSelectionStore.getState().getSessionModelPick(SESSION_ID)).toEqual(queuedHere ? { providerId: PROVIDER_ID, modelId: MODEL_ID } : null);
+        } finally {
+          await cleanup();
+          real.clearSessionSelections(SESSION_ID);
+          useSelectionStore.setState({ isSessionModelSwitched, markSessionModelFollowed });
+        }
+      });
+    }
 
     test('an unsent model pick survives a visit to a new session draft', async () => {
       withModels();

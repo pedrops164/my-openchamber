@@ -240,6 +240,28 @@ describe('canonical GitHub mutations', () => {
     });
   });
 
+  it('creates a pull request in a repository renamed on GitHub while its remote keeps the old name', async () => {
+    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
+    const renamed = { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed' };
+    const fetch = vi.fn(async () => jsonResponse(pullRequest({
+      base: { ref: 'main', repo: renamed },
+      head: { ref: 'feature', sha: 'abc123', repo: renamed },
+    })));
+    vi.stubGlobal('fetch', fetch);
+    const { app } = makeApp({
+      resolveNetwork: async () => [{
+        owner: 'acme', repo: 'app-renamed', url: 'https://github.com/acme/app-renamed', source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' },
+      }],
+    });
+    const payload = context(account.accountId, { target: { project: { owner: 'acme', name: 'app-renamed' }, head: 'feature', base: 'main' } });
+
+    const response = await request(app).post('/api/source-control/github/pr/create')
+      .send({ ...payload, title: 'Title', remote: 'origin' }).expect(200);
+    expect(response.body.target).toMatchObject({ project: { owner: 'acme', name: 'app-renamed' }, number: 7 });
+    const [, create] = fetch.mock.calls.find(([url, options]) => options.method === 'POST' && String(url).endsWith('/repos/acme/app-renamed/pulls'));
+    expect(JSON.parse(create.body)).toMatchObject({ head: 'feature', base: 'main' });
+  });
+
   it('refuses a created pull request whose base repository lives on another host', async () => {
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     const foreign = pullRequest();
@@ -936,6 +958,43 @@ describe('canonical GitHub mutations', () => {
       .send({ ...context(account.accountId), title: 'Title' }).expect(status);
     expect(status === 200 ? response.body.status : response.body.code).toBe(expected);
     if (status === 200) expect(response.body.target.number).toBe(7);
+  });
+
+  it('reconciles a running create in a repository renamed on GitHub while its remote keeps the old name', async () => {
+    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
+    const renamed = { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed' };
+    const target = {
+      repositoryId: 'repo-one', bindingRevision: 3, primaryRemote: 'origin',
+      project: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' }, head: 'feature', base: 'main',
+    };
+    const actor = { provider: 'github', instance: 'github.com', accountId: account.accountId };
+    const input = { kind: 'create', actor, credential: credentialFor(account), target, title: 'Title', headRemote: 'origin' };
+    const store = makeStore([{
+      key: 'request-one', inputDigest: digestMutationInput(input), kind: 'change-request-create', actor, target, state: 'running',
+    }]);
+    const fetch = vi.fn(async () => jsonResponse([pullRequest({
+      base: { ref: 'main', repo: renamed },
+      head: {
+        ref: 'feature', sha: 'abc123',
+        repo: { ...renamed, clone_url: 'https://github.com/acme/app-renamed.git', ssh_url: 'git@github.com:acme/app-renamed.git' },
+      },
+    })]));
+    vi.stubGlobal('fetch', fetch);
+    const { app } = makeApp({
+      store,
+      resolveNetwork: async () => [{
+        owner: 'acme', repo: 'app-renamed', url: 'https://github.com/acme/app-renamed',
+        source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' },
+      }],
+    });
+
+    const response = await request(app).post('/api/source-control/github/pr/create')
+      .send({ ...context(account.accountId, { target: { project: { owner: 'acme', name: 'app-renamed' }, head: 'feature', base: 'main' } }), title: 'Title' })
+      .expect(200);
+    expect(response.body.target).toMatchObject({ project: { owner: 'acme', name: 'app-renamed' }, number: 7 });
+    const listed = fetch.mock.calls.find(([url]) => new URL(String(url)).pathname === '/repos/acme/app-renamed/pulls');
+    expect(listed).toBeDefined();
+    expect(new URL(String(listed[0])).searchParams.get('head')).toBe('acme:feature');
   });
 
   it('finishes the stacking an interrupted create left undone, and never stacks a PR twice', async () => {
@@ -2106,7 +2165,9 @@ describe('canonical GitHub mutations', () => {
     it.each([
       ['completed', 'completed', 'succeeded'],
       ['not_planned', 'not_planned', 'succeeded'],
-      ['not_planned', 'duplicate', 'succeeded'],
+      ['duplicate', 'duplicate', 'succeeded'],
+      ['not_planned', 'duplicate', 'outcome-unknown'],
+      ['duplicate', 'not_planned', 'outcome-unknown'],
       ['not_planned', 'completed', 'outcome-unknown'],
       ['completed', null, 'outcome-unknown'],
     ])('closes an issue as %s and, GitHub answering %s, records %s', async (reason, answered, outcome) => {
@@ -2128,7 +2189,9 @@ describe('canonical GitHub mutations', () => {
 
     it.each([
       ['not_planned', 'not_planned', 'succeeded'],
-      ['not_planned', 'duplicate', 'succeeded'],
+      ['duplicate', 'duplicate', 'succeeded'],
+      ['not_planned', 'duplicate', 'outcome-unknown'],
+      ['duplicate', 'not_planned', 'outcome-unknown'],
       ['not_planned', 'completed', 'outcome-unknown'],
     ])('reconciles an interrupted close as %s from the stored reason %s', async (reason, stored, outcome) => {
       const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
@@ -2161,7 +2224,7 @@ describe('canonical GitHub mutations', () => {
 
       await send('/issues/state', 'request-one', issueTarget, { state: 'closed', reason: 'completed' }).expect(409);
       await send('/issues/state', 'request-two', issueTarget, { state: 'open', reason: 'completed' }).expect(400);
-      await send('/issues/state', 'request-three', issueTarget, { state: 'closed', reason: 'duplicate' }).expect(400);
+      await send('/issues/state', 'request-three', issueTarget, { state: 'closed', reason: 'resolved' }).expect(400);
       await send('/pr/state', 'request-four', pullTarget, { state: 'closed', reason: 'completed' }).expect(400);
       expect(requests.filter((entry) => entry.method !== 'GET')).toEqual([]);
     });

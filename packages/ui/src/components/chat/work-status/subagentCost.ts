@@ -10,6 +10,8 @@ export type SessionTree = {
   childIdsOf: (sessionId: string) => readonly string[] | undefined;
 };
 
+export const hasKnownCost = (session: Session | undefined): session is Session => session?.cost !== undefined;
+
 export function computeSubtreeCost(id: string, tree: SessionTree, visited: Set<string> = new Set()): number {
   if (visited.has(id)) return 0;
   visited.add(id);

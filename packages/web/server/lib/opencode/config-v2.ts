@@ -3,6 +3,7 @@ import { isBoolean, isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { OpenCodeConfigLayer } from './config-files.js';
 import { toModelModalities } from './model-modalities.js';
+import { providerDiscoverySchema } from './provider-discovery-schema.js';
 import type {
   AgentEntity, AgentMode, AgentRequest, CommandEntity, ConfigField, DefinedFields,
   EffectivePermissionRule, JsonPluginEntity, McpEntity, McpOAuth, McpProtocol, McpTimeout,
@@ -272,7 +273,7 @@ export function fromAgentEntity<Entity>(entity: Entity) {
 
 export function isLegacyAgentFrontmatter<Frontmatter>(frontmatter: Frontmatter) {
   if (!isRecord(frontmatter)) return false;
-  return Object.keys(frontmatter).some((key) => key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
+  return Object.keys(frontmatter).some((key) => key !== 'name' && key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
 }
 export function toCommandEntity<Raw>(raw: Raw, body?: string): CommandEntity {
   const source = recordOrEmpty(raw);
@@ -559,13 +560,14 @@ export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
   const { headers: legacyHeaders, body: legacyBody, ...legacySettings } = legacyOptions;
   const settings = { ...legacySettings };
   if (isRecord(source.settings)) Object.assign(settings, source.settings);
-  const baseURL = trimmedString(readConfigField(source.settings, 'baseURL')) ?? trimmedString(source.api) ?? trimmedString(legacySettings.baseURL);
+  const baseURL = trimmedString(readConfigField(source.settings, 'baseURL')) ?? trimmedString(legacySettings.baseURL) ?? trimmedString(source.api);
   if (baseURL) settings.baseURL = baseURL;
   const models = isRecord(source.models)
     ? Object.fromEntries(Object.entries(source.models).map(([id, model]) => [id, toProviderModelEntity(model)]))
     : undefined;
   const body = source.body ?? legacyBody;
   return pickDefined({
+    discovery: providerDiscoverySchema.safeParse(source.discovery).data,
     canonical: trimmedString(source.canonical),
     name: trimmedString(source.name),
     package: toProviderPackage(source.package ?? source.npm),
@@ -725,10 +727,12 @@ export function writeCompactionSettings(config: ReadableConfig, update: Compacti
   return JSON.stringify([config.compaction, config.experimental]) !== before;
 }
 
-export function writeMcpSkillsEnabled(config: ReadableConfig, enabled: boolean) {
+export type ExperimentalConfigFlag = 'mcp_skills' | 'mcp_apps';
+
+export function writeExperimentalFlag(config: ReadableConfig, flag: ExperimentalConfigFlag, enabled: boolean) {
   const experimental = nestedRecord(config, 'experimental');
-  if (experimental.mcp_skills === enabled) return false;
-  experimental.mcp_skills = enabled;
+  if (experimental[flag] === enabled) return false;
+  experimental[flag] = enabled;
   config.experimental = experimental;
   return true;
 }

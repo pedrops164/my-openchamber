@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import type { SessionActivityProbe } from '../opencode/session-activity.js';
+import { mergeAsked } from './asked.js';
 import type { DispatchEntry } from './runtime.js';
 
 interface StoreOptions {
@@ -9,7 +11,24 @@ interface StoreOptions {
   readFile: () => Promise<DispatchEntry[]>;
   version: number;
   maxEntries: number;
+  readRunning: SessionActivityProbe['fetchActiveSessionStatuses'];
+  busyHere: (sessionId: string) => boolean;
 }
+
+type CanYield = (entry: DispatchEntry) => boolean;
+
+const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
+  && !entry.awaitingTurn && !entry.messageId && !entry.targetIdleId && !entry.held && !entry.outgoing
+  && !entry.watching && !entry.waiting && !entry.checkIn;
+
+export const hasSettled = (entry: DispatchEntry) => owesNothing({ ...entry, waiting: undefined });
+
+const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
+  const leftCursor = left.afterIdleId ?? '';
+  const rightCursor = right.afterIdleId ?? '';
+  if (leftCursor !== rightCursor) return leftCursor < rightCursor ? -1 : 1;
+  return left.dispatchedAt - right.dispatchedAt;
+};
 
 interface Change {
   id: string;
@@ -17,10 +36,12 @@ interface Change {
   after: DispatchEntry | undefined;
 }
 
-const samePair = (left: DispatchEntry, right: DispatchEntry) =>
-  left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId;
+type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked'>;
 
-export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries }: StoreOptions) {
+const samePair = (left: SentMessage, right: SentMessage) =>
+  left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
+
+export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries, readRunning, busyHere }: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();
   const planned = new Map<string, Change>();
   let loadPromise: Promise<void> | undefined;
@@ -83,22 +104,86 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     return write;
   };
 
-  const register = async (entry: DispatchEntry) => {
-    const registered = await enqueue(async () => {
-      const follower = await update((latest, next) => {
-        const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
-        if (follower) return follower;
-        if (latest.size >= maxEntries) return null;
-        next.set(entry.id, entry);
-        return entry;
+  const readCanYield = async (): Promise<CanYield | null> => {
+    const running = await readRunning();
+    if (!running) return null;
+    return (entry) => owesNothing(entry) && !running[entry.sessionId] && !busyHere(entry.sessionId);
+  };
+
+  const markSent = async (local: DispatchEntry, sent: SentMessage) => {
+    const mark = (entry: DispatchEntry) => {
+      entry.awaitingTurn = true;
+      entry.promptedAt = sent.dispatchedAt;
+      mergeAsked(entry, sent.asked);
+      return persist([entry.id]);
+    };
+    await mark(local).catch((cause: unknown) => {
+      const adopted = entries.get(local.id);
+      if (!adopted || adopted === local) throw cause;
+      return mark(adopted);
+    }).catch((cause: unknown) => {
+      console.warn(`[dispatch-results] could not mark ${sent.sessionId} as owing ${sent.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
+    });
+  };
+
+  const noteSent = async (sent: SentMessage) => {
+    const findLocal = () => Array.from(entries.values()).find((candidate) => samePair(candidate, sent));
+    if (!findLocal()) {
+      await enqueue(async () => {
+        const stored = (await readFile()).find((candidate) => samePair(candidate, sent));
+        if (stored && !entries.has(stored.id)) adopt(stored.id, stored);
       });
-      if (!follower) return null;
+    }
+    const local = findLocal();
+    if (local) await markSent(local, sent);
+    return local !== undefined;
+  };
+
+  const register = async (entry: DispatchEntry) => {
+    const foldsHere = Array.from(entries.values()).some((candidate) => candidate.follow && samePair(candidate, entry));
+    const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
+    const registered = await enqueue(async () => {
+      const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
+        const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
+        if (follower) {
+          if (entries.has(follower.id)) return { follower, freed: [] };
+          const asked = { ...follower, awaitingTurn: true as const };
+          next.set(follower.id, asked);
+          return { follower: asked, freed: [] };
+        }
+        const needed = latest.size - maxEntries + 1;
+        if (needed <= 0) {
+          next.set(entry.id, entry);
+          return { follower: entry, freed: [] };
+        }
+        if (canYield === undefined) return 'read-activity' as const;
+        const freed = Array.from(latest.values())
+          .filter((candidate) => canYield?.(candidate) && isDeepStrictEqual(entries.get(candidate.id), candidate))
+          .sort(longestIdleFirst)
+          .slice(0, needed);
+        if (freed.length < needed) return null;
+        for (const stale of freed) next.delete(stale.id);
+        next.set(entry.id, entry);
+        return { follower: entry, freed };
+      });
+      let claimed = await claim(readBefore);
+      if (claimed === 'read-activity') claimed = await claim(await readCanYield());
+      if (claimed === 'read-activity' || !claimed) return null;
+      const { follower, freed } = claimed;
+      for (const stale of freed) {
+        adopt(stale.id, undefined);
+        console.warn(`[dispatch-results] ${stale.sessionId} answered and is idle; it gave its place to ${entry.sessionId}, so its later turns no longer reach ${stale.parentSessionId}`);
+      }
       if (!entries.has(follower.id)) adopt(follower.id, follower);
       return { id: follower.id };
     });
     if (!registered) {
       console.warn(`[dispatch-results] ${maxEntries} sessions already report back; not registering ${entry.sessionId} for ${entry.parentSessionId}`);
-      throw new Error('too many sessions are reporting back already');
+      throw new Error(`too many saved result subscriptions (limit: ${maxEntries} across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active`);
+    }
+    const local = entries.get(registered.id);
+    if (local && local.id !== entry.id) {
+      await markSent(local, entry);
     }
     return registered;
   };
@@ -152,5 +237,5 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     });
   };
 
-  return { load, register, persist, flush: () => writePromise };
+  return { load, register, noteSent, persist, flush: () => writePromise };
 }

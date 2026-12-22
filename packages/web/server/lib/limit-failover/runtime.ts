@@ -22,7 +22,7 @@ export type LimitFailoverAnnouncement = {
 };
 
 export type LimitFailoverDecision =
-  | { action: 'none' }
+  | { action: 'none'; exhausted?: true }
   | { action: 'retry' }
   | { action: 'use-credential'; credentialID: string; resetAt: number; ticket: string }
   | { action: 'switch-model'; model: FailoverModel; ticket: string };
@@ -154,6 +154,7 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
     const borrowedAccounts = new Map()
     const borrowingProviders = new Set()
     await ctx.session.hook("retry", async (event) => {
+      if (event.agent === "openchamber-private-review") return
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
       const target = (${callbackExpr})
       if (!target) return
@@ -188,7 +189,16 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
           event.decision = { retry: true, delay: 0 }
           return
         }
-        if (answer.action !== "use-credential" && answer.action !== "switch-model") return
+        if (answer.action !== "use-credential" && answer.action !== "switch-model") {
+          // The borrowed account ran out too and nothing is left to move to. Requests go back to the account the user
+          // made active, and this one goes out on it once more, so the turn ends with that account's own error.
+          // A short throttle is not running out: the borrow stays, and OpenCode retries it on the same account.
+          if (borrowed && answer.exhausted) {
+            borrowedAccounts.delete(providerID)
+            if (!event.decision?.retry) event.decision = { retry: true, delay: 0 }
+          }
+          return
+        }
         // The server announces a move only once it happened, and holds account
         // writes until it hears the outcome, so it hears it either way.
         const settle = (applied, borrowed = false) => fetch(target.url + "/settle", {
@@ -223,6 +233,12 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
             if (Date.now() - sentAt >= ACCOUNT_LEASE_MS / 2) throw new Error("account lease running out")
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
+            const session = await ctx.session.get({ sessionID: event.sessionID })
+            const owner = (session?.data ?? session)?.metadata?.openchamber
+            if (owner?.poolId || owner?.roundId) {
+              await settle(false)
+              return
+            }
             await ctx.session.switchModel({ sessionID: event.sessionID, model: answer.model })
           }
         } catch {
@@ -395,7 +411,7 @@ export const createLimitFailoverRuntime = ({
       });
       return { action: 'switch-model', model: fallback, ticket };
     }
-    return { action: 'none' };
+    return { action: 'none', exhausted: true };
   };
 
   const settle = (ticketID: string, applied: boolean, borrowed = false) => {

@@ -4,6 +4,7 @@ import { z } from "zod"
 import { compact, type Metadata, type Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { getRuntimeKey } from "@/lib/runtime-switch"
+import { runNextTask } from "@/lib/timing/runNextTask"
 import { operatorChildParentId } from "@/lib/sessionOperatorChild"
 import { workflowAgentParentId } from "@/lib/sessionWorkflowMetadata"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -73,11 +74,28 @@ const visitBaselines = new Map<string, number | undefined>()
 export const readVisitBaseline = (sessionId: string): number | undefined => {
   const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
   if (!canSessionBeUnread(session)) return undefined
-  return (visitBaselines.has(sessionId) ? visitBaselines.get(sessionId) : session.time.viewed) ?? 0
+  const viewed = visitBaselines.has(sessionId) ? visitBaselines.get(sessionId) : session.time.viewed
+  return viewed ?? (session.fork ? session.time.created : 0)
+}
+
+const pendingVisitEnds = new Map<string, () => void>()
+
+export const beginSessionVisit = (sessionId: string): void => {
+  pendingVisitEnds.get(sessionId)?.()
+  pendingVisitEnds.delete(sessionId)
 }
 
 export const endSessionVisit = (sessionId: string): void => {
+  beginSessionVisit(sessionId)
   visitBaselines.delete(sessionId)
+}
+
+export const endSessionVisitSoon = (sessionId: string): void => {
+  beginSessionVisit(sessionId)
+  pendingVisitEnds.set(sessionId, runNextTask(() => {
+    pendingVisitEnds.delete(sessionId)
+    visitBaselines.delete(sessionId)
+  }))
 }
 
 export const releaseKeptUnreadMarks = (): void => {
@@ -159,7 +177,8 @@ export const markSessionsUnreadSeen = (sessionIds: Iterable<string>, options: Ma
     if (clearsMark) marks.push(session)
     if (recordsView) {
       pendingViews.set(sessionId, idle)
-      if (!visitBaselines.has(sessionId)) visitBaselines.set(sessionId, session.time.viewed)
+      if (options.explicit) visitBaselines.delete(sessionId)
+      else if (!visitBaselines.has(sessionId)) visitBaselines.set(sessionId, session.time.viewed)
       views.push({ session, idle })
       seen.push({ ...session, time: { ...session.time, viewed: idle } })
     }

@@ -32,6 +32,7 @@ import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { searchScopeQuery } from '@/lib/search/omniQuery';
 import type { SessionProjectListProps } from '@/components/session/sidebar/projects/SessionProjectScroller';
 import { sortProjectsByOrder } from '@/components/session/sidebar/list/projectSort';
+import { useMobileSidebarProjects } from '@/components/session/sidebar/list/useMachineProjects';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -71,6 +72,7 @@ import { MobileProjectEditSurface } from './MobileProjectEditSurface';
 import { MobileProjectIcon } from './MobileProjectIcon';
 import { selectHasChats } from './mobileSessionFields';
 import { getProjectLabel, normalizePath } from './mobilePaths';
+import { projectPathFromId } from '@/lib/projectId';
 import { MobileSessionList } from './mobileSidebar/MobileSessionList';
 import { MobileRowDisplayItems } from './mobileSidebar/MobileRowDisplayItems';
 import { useMobileSessionsSearch } from './mobileSidebar/useMobileSessionsSearch';
@@ -190,6 +192,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const hasChats = useGlobalSessionsStore(selectHasChats);
+  const { hasProjects, hasMachines } = useMobileSidebarProjects(projects);
   const attentionFocused = useSidebarSectionsUiStore((state) => state.focus !== null);
   const [searchStatus, setSearchStatus] = React.useState<ContentSearchStatus>(IDLE_SEARCH_STATUS);
   const [editingProjectId, setEditingProjectId] = React.useState<string | null>(null);
@@ -263,7 +266,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     [labelledProjects, manualProjectOrder],
   );
   const editingProject = labelledProjects.find((project) => project.id === editingProjectId) ?? null;
-  const worktreeDialogProject = labelledProjects.find((project) => project.id === worktreeDialogProjectId) ?? null;
+  const worktreeDialogProjectPath = worktreeDialogProjectId === null ? null
+    : labelledProjects.find((project) => project.id === worktreeDialogProjectId)?.path ?? projectPathFromId(worktreeDialogProjectId);
 
   const handleProjectSortChange = (order: ProjectSortOrder) => {
     setProjectSortOrder(order);
@@ -302,7 +306,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
   const canEditOrder = !searchText && projects.length > 1 && projectSortOrder === 'manual' && grouping === 'project';
 
-  const displayMenu = !editingOrder && projects.length > 0 ? (
+  const displayMenu = !editingOrder && (projects.length > 0 || hasMachines) ? (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
@@ -345,7 +349,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         {sessionWorkEnabled && showWorkSection ? renderMenuChoice('in-place', 'sessions.sidebar.header.displayMode.keepWorkInPlace', keepWorkInPlace, toggleSetting(keepWorkInPlace, setKeepWorkInPlace, (next) => {
           void updateDesktopSettings({ sidebarKeepWorkInPlace: next });
         })) : null}
-        <MobileRowDisplayItems />
+        <MobileRowDisplayItems hasMachines={hasMachines} />
         <DropdownMenuSeparator />
         {canEditOrder ? (
           <DropdownMenuItem onClick={() => setEditingOrder(true)} className={MOBILE_MENU_ITEM_CLASS}>
@@ -388,7 +392,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       style={{ touchAction: 'manipulation' }}
     >
       <Icon name="add" className="size-4" />
-      {t('mobile.sessions.newChat')}
+      <span className="@max-[288px]/sessions-header:hidden">{t('mobile.sessions.newChat')}</span>
     </Button>
   ) : null;
 
@@ -461,7 +465,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     </>
   );
 
-  const empty = projects.length === 0 && !hasChats && !attentionFocused;
+  const empty = !hasProjects && !hasChats && !attentionFocused;
 
   const surfaceContent = (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -587,7 +591,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
             setNewWorktreeDialogOpen(value);
             if (!value) setWorktreeDialogProjectId(null);
           }}
-          project={worktreeDialogProject ? { id: worktreeDialogProject.id, path: normalizePath(worktreeDialogProject.path) } : undefined}
+          project={worktreeDialogProjectId && worktreeDialogProjectPath ? { id: worktreeDialogProjectId, path: normalizePath(worktreeDialogProjectPath) } : undefined}
           onWorktreeCreated={(worktreePath) => {
             openNewSessionDraft({
               selectedProjectId: worktreeDialogProjectId,
@@ -616,7 +620,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   if (variant === 'sidebar') {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className={cn(MOBILE_HEADER_CLASS, 'border-b border-edge')}>
+        <div className={cn(MOBILE_HEADER_CLASS, '@container/sessions-header border-b border-edge')}>
           {!editingOrder && !empty ? (
             <Button
               type="button"
@@ -766,7 +770,7 @@ const MobileSessionsDrawerContainer: React.FC<{
       aria-modal="true"
       aria-label={ariaLabel}
       aria-hidden={!open}
-      className="oc-keyboard-inset-surface oc-side-safe-area fixed inset-0 z-50 flex flex-col bg-background text-foreground"
+      className="oc-keyboard-inset-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
         paddingTop: 'var(--oc-safe-area-top, 0px)',
         transform: entered ? 'none' : direction === 'rtl' ? 'translateX(100%)' : 'translateX(-100%)',

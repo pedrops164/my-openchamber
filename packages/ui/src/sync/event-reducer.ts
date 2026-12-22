@@ -9,6 +9,8 @@ import {
   type ToolPart,
 } from "@/lib/opencode/model"
 import { Binary } from "./binary"
+import { markPartAppend } from "./part-appends"
+import { carryMessageFold } from "./message-fold"
 import { withSessionMetadata } from "@/lib/opencode/projection"
 import { withoutUnshownResult } from "@/lib/opencode/toolContentShells"
 import type { State } from "./types"
@@ -19,6 +21,7 @@ import { acknowledgeOptimisticEcho, isPendingInboxMessage, isUnechoedOptimistic 
 import {
   findMessageIndex,
   insertMessageInEventOrder,
+  replaceMessageInEventOrder,
   findSettledCompactionTwin,
 } from "./message-ordering"
 
@@ -490,16 +493,13 @@ export function applyDirectoryEvent(
           return sessionChanged
         }
         const next = [...messages]
-        if (existing.time.created === info.time.created) {
-          next[messageIndex] = info
-        } else {
-          next.splice(messageIndex, 1)
-          insertMessageInEventOrder(next, info)
-        }
+        replaceMessageInEventOrder(next, messageIndex, info)
+        if (existing.role !== "user" && existing.role !== "synthetic" && existing.role === info.role) carryMessageFold(messages, next)
         draft.message[info.sessionID] = next
       } else {
         const next = [...messages]
         insertMessageInEventOrder(next, info)
+        if (next.at(-1) === info) carryMessageFold(messages, next, info)
         draft.message[info.sessionID] = next
       }
       return true
@@ -528,12 +528,8 @@ export function applyDirectoryEvent(
       const updated = applyMessagePatch(existing, patch)
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
-      if (existing.time.created === updated.time.created) {
-        next[messageIndex] = updated
-      } else {
-        next.splice(messageIndex, 1)
-        insertMessageInEventOrder(next, updated)
-      }
+      replaceMessageInEventOrder(next, messageIndex, updated)
+      if (existing.role !== "user" && existing.role !== "synthetic" && existing.role === updated.role) carryMessageFold(messages, next)
       draft.message[sessionID] = next
       return true
     }
@@ -548,6 +544,7 @@ export function applyDirectoryEvent(
       if (running.role !== "compaction") return false
       const next = [...messages]
       next[index] = { ...running, summary: running.summary + delta }
+      carryMessageFold(messages, next)
       draft.message[sessionID] = next
       return true
     }
@@ -647,6 +644,7 @@ export function applyDirectoryEvent(
       if (field === "raw") {
         if (existing.type !== "tool" || existing.state.status !== "pending") return false
         next[partIndex] = { ...existing, state: { ...existing.state, raw: existing.state.raw + delta } }
+        markPartAppend(parts, next, partIndex)
         draft.part[messageID] = next
         return true
       }
@@ -660,6 +658,7 @@ export function applyDirectoryEvent(
         text: shouldDedupe ? appendNonOverlappingDelta(existing.text, delta) : existing.text + delta,
         __dedupeNextDeltaFields: dedupeFields.filter((candidate) => candidate !== field),
       } as Part & DedupeMetadata
+      markPartAppend(parts, next, partIndex)
       draft.part[messageID] = next
       return true
     }
@@ -770,11 +769,12 @@ export function applyDirectoryEvent(
 
 function trimSessions(draft: State) {
   if (draft.session.length <= draft.limit) return
-  const isBlocking = (sessionID: string) =>
-    (draft.permission[sessionID]?.length ?? 0) > 0 || (draft.form[sessionID]?.length ?? 0) > 0
-  const isLoaded = (sessionID: string) => draft.message[sessionID] !== undefined
+  const isInUse = (sessionID: string) =>
+    draft.message[sessionID] !== undefined
+    || (draft.permission[sessionID]?.length ?? 0) > 0
+    || (draft.form[sessionID]?.length ?? 0) > 0
   const trimmable = draft.session
-    .filter((session) => !isBlocking(session.id) && !isLoaded(session.id))
+    .filter((session) => !isInUse(session.id))
     .sort((a, b) => a.time.created - b.time.created)
   const excess = trimmable.length - draft.limit
   if (excess <= 0) return

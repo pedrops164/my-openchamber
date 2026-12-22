@@ -1,4 +1,5 @@
 import type { Message } from "@/lib/opencode/model"
+import { findAnswer, holdAboveAnswer, isAwaitingDelivery, isPendingInboxMessage, isUnechoedOptimistic, queueUntilEcho } from "./optimistic"
 
 export const findMessageIndex = (messages: readonly Message[], messageID: string): number => (
   messages.findIndex((message) => message.id === messageID)
@@ -38,9 +39,33 @@ export const insertMessageInEventOrder = <T extends Message>(messages: T[], mess
       break
     }
   }
-  const index = prompt < 0 ? messages.length : prompt
+  let index = prompt < 0 ? messages.length : prompt
+  if (index > 0 && isAwaitingDelivery(messages[index - 1])) queueUntilEcho(message)
+  if (prompt < 0 && !isAwaitingDelivery(message)) while (index > 0 && isAwaitingDelivery(messages[index - 1])) index -= 1
   messages.splice(index, 0, message)
   return index
+}
+
+const insertMessageAboveWaiting = <T extends Message>(messages: T[], message: T): void => {
+  let index = messages.length
+  while (index > 0 && isAwaitingDelivery(messages[index - 1])) index -= 1
+  messages.splice(index, 0, message)
+}
+
+export const replaceMessageInEventOrder = <T extends Message>(messages: T[], index: number, message: T): void => {
+  const existing = messages[index]
+  const next = messages[index + 1]
+  if (message.role === "synthetic" && next && (message.pending || !isAwaitingDelivery(next))
+    && messages.slice(index + 1).every(isUnechoedOptimistic)) {
+    messages[index] = message
+    return
+  }
+  const answer = findAnswer(messages, index)
+  messages.splice(index, 1)
+  if (answer >= 0) messages.splice(answer - 1, 0, holdAboveAnswer(message))
+  else if (existing.time.created !== message.time.created) insertMessageInEventOrder(messages, message)
+  else if (isPendingInboxMessage(existing) && !isPendingInboxMessage(message)) insertMessageAboveWaiting(messages, message)
+  else messages.splice(index, 0, message)
 }
 
 export const messagesBefore = <T extends Message>(messages: readonly T[], messageID?: string): T[] => {

@@ -3,8 +3,9 @@
 ## Purpose
 
 `packages/ui/src/lib/surfaces` owns the declarative registry of context panel
-surfaces — the desktop workspaces switched by the vertical rail on the right
-edge (`components/layout/ContextPanelRail.tsx`) and rendered in the zones
+surfaces — the desktop workspaces switched by the rail of icons on the right
+edge, or along the bottom edge when the user docks it there
+(`components/layout/ContextPanelRail.tsx`), and rendered in the zones
 around the chat by `components/layout/ContextPanel.tsx` (one per zone) and
 `components/layout/ContextSurfacePanes.tsx`.
 
@@ -17,10 +18,11 @@ Full-screen extension pages are separate from this rail registry. `contributes.p
   surfaces through `extras` on `sortContextSurfaces` /
   `getVisibleContextRailSurfaces`. Do not copy guest types out of
   `@openchamber/sdk`.
-- The rail's icons scroll when the window is too short for them, without a
+- The rail's icons scroll when the window is too short for them (too narrow,
+  for a rail at the bottom), without a
   scrollbar, with the scroll fades drawn as bands in the rail's background
   colour (`ScrollShadow` with `surface`), never a mask, which would keep a
-  GPU texture the height of the rail. Its configure button stays under the
+  GPU texture the height of the rail. Its configure button stays after the
   scroller, always in reach.
 - `availability: 'always'` surfaces are always present on the rail.
   `availability: 'has-content'` surfaces (chat) are hidden from the
@@ -91,13 +93,24 @@ Full-screen extension pages are separate from this rail registry. `contributes.p
 ## Zones
 
 Surfaces open in one of three zones around the chat (`lib/workspace/zones.ts`):
-`right` (the context panel, and the default), `left` (between the session
-sidebar and the chat) or `bottom` (under the chat column only; the side zones
-keep the full height). The chat is always the centre and cannot move.
+`right` (the context panel), `left` (between the session sidebar and the
+chat) or `bottom` (under the chat column only; the side zones keep the full
+height). The chat is always the centre and cannot move.
 
+- The rail docks to the right edge or the bottom edge (Settings › General ›
+  Panel rail position, `setContextRailDock`), and its edge is the zone a
+  surface opens in until the user moves that surface: right for a rail on the
+  right, bottom for a rail along the bottom. A bottom rail is a row under the
+  workspace, from the session sidebar to the window's edge, with its tooltips
+  above it. Moving the rail takes the surface on screen along, in every
+  project, and collapses an expanded zone.
 - Placement is per surface and per device: `useUIStore.contextSurfaceZones`
-  maps a mode to `left` or `bottom`; a mode not in it is on the right. A user
-  who never moves anything sees the single right panel as before.
+  maps a mode to the zone the user moved it to; a mode not in it is in the
+  rail's zone, and its `*` entry is `bottom` while the rail is docked there. A
+  user who never moves anything sees the single right panel as before. A
+  surface placed by hand stays in its zone when the rail moves, there and
+  back. Moving a surface to the rail's zone drops its entry, so it follows the
+  rail again.
 - Each zone works like the right panel always has: the rail switches what it
   shows, multi-instance surfaces list their instances in its strip, and it
   closes, expands (one zone at a time) and resizes on its own. Per directory,
@@ -139,10 +152,24 @@ keep the full height). The chat is always the centre and cannot move.
   in between (`ZoneFitArbiter`). The zone takes the row as it will be once
   the sidebar has folded, so it grows in one move with it.
 - Another window's move is adopted through the `storage` event
-  (`zoneSync.ts`); each window keeps its own open zones.
+  (`zoneSync.ts`); each directory keeps its own open zones and tabs.
+  The expanded edge follows the window across directories. A closed edge
+  stays closed and shows no placeholder. Returning to an open edge resumes
+  expansion until the user collapses it or restarts the app.
 - A surface moves between zones whole; its tabs never split across zones.
   Showing a reference page beside a form by dragging one `pages` tab to
   another zone was weighed and rejected as not worth building.
+
+### Why the rail's edge is an entry of the placement and not a setting of its own
+
+Every reader of a surface's zone already takes the placement (`zoneOfMode`
+and the helpers built on it, some thirty call sites, the panel window's
+storage and the sync between windows). A separate setting would have to
+travel beside the placement through all of them, and a reader that forgot it
+would put surfaces on the right under a bottom rail. As the `*` entry the
+default is saved, hydrated, synced to other windows and kept out of the panel
+window (whose placement names every surface) by the code that already does
+that for the placement.
 
 ### Why an expanded zone stays in the layout and not over the chat
 
@@ -283,29 +310,56 @@ memory's tab goes with its tool.
 
 ## Shared pages
 
-The `pages` surface holds pages other people shared with the user by link
-(`components/chat/sharePages/received/`). It is on
-the rail while the server holds any received page (`receivedPagesShown`, the
-list fed by `receivedPagesStore.ts`), or a tab of it is open. Opened with no
-tab, it shows the list tab (no `targetPath`): every received page, newest
-first, with its title, the link's host (until pages carry a sender's name)
-and where it stands: not opened (sent without its PIN), waiting for your
-answer, answer sent, read only, expired, withdrawn, locked after wrong PINs,
-already answered elsewhere, or a link that no longer works
-(`received/status.ts`); a row opens the page's tab. A page tab keeps its
-`receivedId` as `targetPath` and its title as the label (a tab opened before
-the PIN takes the title once the page opens), so persisted tabs reopen from
-the server's store. Each page tab is a keep-alive pane in
-`ContextSurfacePanes`, mounted the first time it shows, so a form's unsent
-choices survive switching away; the list tab is rendered by the zone and
-remounts. Received pages belong to the server, not a project: a link names
-no folder, so every project lists them all.
+The `pages` surface is one inbox for the pages the agents shared
+(`components/chat/sharePages/sentPagesStore.ts`, every retained group of this
+server) and the pages other people shared with the user by link or account
+(`received/receivedPagesStore.ts`). It is on the rail and in the phone's
+workspace drawer wherever a server can hold pages, empty or not, so its +
+stays reachable: everywhere but VS Code, and gone only when the policy turns
+both feeds off (`sharePages/sharedPagesShown.ts`).
+
+The list tab (no `targetPath`, `sharePages/inbox/`) has one toolbar row: All,
+Received and Sent, a search toggle that opens a field in place of those three
+(title, person, and for a sent page the chat it came from), the archive toggle
+and +. Below it is one flat list in three captioned groups, each newest first
+(`inbox/inboxModel.ts`): Needs you (a page waiting for the user's answer or
+PIN, a message draft not sent, a recipient whose delivery needs the user's
+choice, a failed send, an answer that never reached its chat), Waiting for
+others (a sent page with a recipient still able to answer), and Recent. The
+archive shows archived pages only, as one list. Each row is two lines: the
+title with a muted direction mark and a muted status glyph (red only for a
+failed send or a lost answer), then the status in words for Needs you rows,
+the person (the sender, a non-default link host, or the recipients) and the
+date. A changed sender key shows in warning colour ahead of that line. The
+filter, query and archive view live in memory outside the list, so Back from a
+page finds the list as it was.
+
++ opens a dialog that takes a share link (with its PIN pasted alongside, or
+asked next) and opens the page without a chat or an agent. The server keeps
+one record per share, so the same link again reuses the page, and an archived
+one comes back out of the archive.
+
+A page tab keeps its route in `targetPath` (`sharePages/pageRoute.ts`): a
+received page its bare `receivedId`, so tabs persisted before sent pages
+existed still open, a sent page `sent:<sessionId>:<callId>` escaped. Its title
+is the label (a tab opened before the PIN or before the group loads takes the
+title once known, `hooks/useSharedPageTabTitle.ts`). Each page tab is a
+keep-alive pane in `ContextSurfacePanes`, mounted the first time it shows, so a
+form's unsent choices survive switching away; the list tab is rendered by the
+zone and remounts with its scroll remembered. Below 24rem of width the header
+shows one title with a back arrow to the list in place of the tabs. Each viewer
+keeps its own actions together, including Archive or Restore and Open chat for sent pages.
+Pages belong to the server, not a project, so every project lists them all.
+The rail and phone workspace tab show a count of account pages still waiting
+for this person's answer, archived ones excluded.
 
 On the phone the list is a tab of the workspace drawer (`pages` in
-`lib/mobileWorkspaceTabs.ts`, never stored in the user's order), shown while
-the server holds any page, always right after Status (first when Status is
-hidden) so the strip, which scrolls past five tabs, never hides it; a row opens the page full screen with Back to the
-drawer, as a card's Open does from the chat.
+`lib/mobileWorkspaceTabs.ts`, never stored in the user's order), always right
+after Status (first when Status is hidden) so the strip, which scrolls past
+five tabs, never hides it; a row opens the page full screen
+(`inbox/SharedPageView.tsx`) with Back to the drawer and the same viewer actions,
+as a card's Open does from the chat. Open chat and Ask agent close the
+page and the drawer.
 
 ## Panel header
 

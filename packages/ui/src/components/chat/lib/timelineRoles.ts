@@ -1,9 +1,11 @@
 import type { Message } from '@/lib/opencode/model';
+import { isLeadBoundary } from '@/lib/leadConversation';
 import { readDispatchedSessionResult } from '@/lib/opencode/dispatched-session';
 import { readWorkflowReport } from '@/lib/workflows/report';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { readShellCompletion } from '@/lib/opencode/background-shell';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
+import { isPendingInboxMessage } from '@/sync/optimistic';
 
 const NOTICE_ROLES = new Set<Message['role']>(['compaction', 'shell']);
 
@@ -21,14 +23,23 @@ export const isTimelineNoticeRole = (role: Message['role']): boolean => NOTICE_R
 
 export const isSkippedTimelineRole = (role: Message['role']): boolean => SKIPPED_ROLES.has(role);
 
+export const readShownSessionResult = (message: Message) => {
+    const result = readDispatchedSessionResult(message);
+    return result?.status === 'waiting' && !result.wakesLead ? undefined : result;
+};
+
 export const isBackgroundReportEntry = (message: Message): boolean =>
     readSubagentRun(message) !== undefined
-    || readDispatchedSessionResult(message) !== undefined
+    || readShownSessionResult(message) !== undefined
     || readWorkflowReport(message) !== undefined
     || readShareAnswer(message) !== undefined;
 
+export const isStepReport = (message: Message): boolean =>
+    !isPendingInboxMessage(message)
+    && (readShownSessionResult(message) !== undefined || readWorkflowReport(message) !== undefined || readSubagentRun(message)?.called === true);
+
 export const isTurnOpeningNotice = (message: Message): boolean =>
-    message.role === 'compaction' || isBackgroundReportEntry(message);
+    message.role === 'compaction' || isLeadBoundary(message) || isBackgroundReportEntry(message);
 
 export const isSkippedTimelineMessage = (message: Message): boolean =>
     isSkippedTimelineRole(message.role) && !isBackgroundReportEntry(message);
@@ -45,7 +56,7 @@ export const createNoticeTurnSplitter = () => {
             openedByCommand = false;
             return splitAt;
         }
-        if (afterAnswer && isSkippedTimelineMessage(message)) {
+        if (afterAnswer && !isLeadBoundary(message) && isSkippedTimelineMessage(message)) {
             if (!openedByCommand) noticeIndex = index;
             openedByCommand ||= readShellCompletion(message) !== undefined;
             return -1;

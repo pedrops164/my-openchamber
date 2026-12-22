@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, mock, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,11 +21,12 @@ mock.module('electron', () => ({
     getPrimaryDisplay: () => displays[0],
   },
 }));
-const { buildMainWindowOptions, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
+const { buildMainWindowOptions, buildRendererAdditionalArguments, buildWindowChromeOptions, resolveSplashBackgroundColor, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
 const { readContextWindowState } = await import('./context-window.mjs');
 
 const originalPlatform = process.platform;
 const originalDataDir = process.env.OPENCHAMBER_DATA_DIR;
+const originalTransparency = process.env.OPENCHAMBER_TRANSPARENT_WINDOW;
 let dataDir;
 
 const setPlatform = (platform) => {
@@ -38,6 +39,23 @@ const writeSettings = (settings) => {
 
 const mainWindowOptions = () => buildMainWindowOptions({ bounds: null, backgroundColor: '#000000', additionalArguments: [] });
 
+test.each(['darwin', 'win32'])('opaque %s windows start without blur but can enable it live', platform => {
+  setPlatform(platform);
+  const version = spyOn(os, 'release').mockReturnValue('10.0.22621');
+  try {
+    writeSettings({ desktopWindowTransparency: false });
+    const options = mainWindowOptions();
+    expect(options.backgroundColor).toBe('#000000');
+    expect(options.vibrancy).toBeUndefined();
+    expect(options.backgroundMaterial).toBeUndefined();
+    expect(options.webPreferences.additionalArguments).toContain('--openchamber-window-transparency=0');
+    writeSettings({});
+    expect(mainWindowOptions().webPreferences.additionalArguments).toContain('--openchamber-window-transparency=1');
+  } finally {
+    version.mockRestore();
+  }
+});
+
 beforeAll(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-early-startup-'));
   process.env.OPENCHAMBER_DATA_DIR = dataDir;
@@ -47,6 +65,8 @@ afterEach(() => {
   displays = [{ workArea }];
   setPlatform(originalPlatform);
   fs.rmSync(path.join(dataDir, 'settings.json'), { force: true });
+  if (originalTransparency === undefined) delete process.env.OPENCHAMBER_TRANSPARENT_WINDOW;
+  else process.env.OPENCHAMBER_TRANSPARENT_WINDOW = originalTransparency;
 });
 
 afterAll(() => {
@@ -80,6 +100,25 @@ test('Windows stays frameless even when the Linux setting is saved', () => {
   expect(options.titleBarStyle).toBe('hidden');
 });
 
+test.each([
+  ['10.0.19045', false],
+  ['10.0.22000', false],
+  ['10.0.22621', true],
+  ['10.0.26300', true],
+])('Windows %s clears the canvas only when the window has Acrylic', (release, supported) => {
+  setPlatform('win32');
+  const version = spyOn(os, 'release').mockReturnValue(release);
+  try {
+    const options = mainWindowOptions();
+    expect(options.backgroundMaterial).toBe(supported ? 'acrylic' : undefined);
+    expect(options.backgroundColor).toBe(supported ? '#00000000' : '#000000');
+    expect(options.webPreferences.additionalArguments.includes('--openchamber-acrylic=1')).toBe(supported);
+    expect(options.transparent).toBe(false);
+  } finally {
+    version.mockRestore();
+  }
+});
+
 test('macOS keeps the hidden title bar with its traffic lights', () => {
   setPlatform('darwin');
   writeSettings({ desktopLinuxNativeFrame: true });
@@ -87,6 +126,23 @@ test('macOS keeps the hidden title bar with its traffic lights', () => {
   expect(options.frame).toBe(false);
   expect(options.titleBarStyle).toBe('hidden');
   expect(options.trafficLightPosition).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+});
+
+test.each([
+  ['linux', false, '1', true],
+  ['linux', true, '1', false],
+  ['linux', false, '', false],
+  ['linux', false, 'true', false],
+  ['win32', false, '1', false],
+  ['darwin', false, '1', false],
+])('window and renderer agree on native transparency for %s with native frame %s and opt-in %s', (platform, nativeFrame, requested, expected) => {
+  setPlatform(platform);
+  writeSettings({ desktopLinuxNativeFrame: nativeFrame });
+  process.env.OPENCHAMBER_TRANSPARENT_WINDOW = requested;
+  expect(mainWindowOptions().transparent).toBe(expected);
+  expect(buildWindowChromeOptions().transparent).toBe(expected);
+  expect(buildRendererAdditionalArguments()).toContain(`--openchamber-transparent-window=${expected ? '1' : '0'}`);
+  if (expected) expect(resolveSplashBackgroundColor()).toBe('#00000000');
 });
 
 test('ignores the work-area size an older build saved while maximized', () => {

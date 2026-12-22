@@ -4,17 +4,20 @@ Decisions the maintainer has made about what OpenChamber takes and what it leave
 
 Add a line when the maintainer decides something that will come up again: the stance, the reason in one clause, and the issue or pull request where it was decided.
 
-Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
+Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases, Contributions.
 
 ## Runtimes and backends
 
 - OpenCode is the only agent runtime. No ACP, Pi or other backend: there is no gain now that OpenCode 2.x exists (#3654, #2010). Say that reason; OpenChamber is more than a UI for OpenCode.
 - A feature idea is taken on its merits even where OpenCode owns the area. OpenCode is building blocks OpenChamber can rework or route around.
+- OpenChamber features never change how OpenCode behaves for people using it outside OpenChamber: no account failover or other OpenChamber logic running inside plain OpenCode CLI or TUI use. A PR or idea that does is declined (decided in session, 2026-12-09).
 - The supported remote setup runs OpenChamber and OpenCode on the same server. A local OpenChamber working on a remote OpenCode's filesystem is unsupported (#3113); small real bugs found in such reports still get fixed.
 - Git is the only version control system. No jj, Lore or other backend (#5605).
+- Sending a project to another machine is git-only: the machine clones the project's remote and takes the ignored files the person ticks. A folder that is not a git repository is not copied; Send explains that a project needs a git remote (decided in session).
 - No live sync with other agent apps.
 - External tools act on OpenChamber through files it watches, such as `settings.json`.
 - The desktop window on its own local server never asks for the UI password: the password guards the server against browsers and other devices on the network, and the main process that starts the server already holds it. Remote hosts, the web and mobile keep the password and wait for it before showing cached data.
+- A machine session's secret card is answered from the hub's window only when that window reaches the hub over HTTPS, through the relay, or on localhost, so a secret never crosses the network in plain text. Anywhere else the card says to answer it on the machine ([#8962](https://github.com/openchamber/openchamber/pull/8962)).
 - An optional server capability never hardcodes a nonstandard endpoint, unless the maintainer names the path; the speech-server voice list is the one exception (#6482).
 - A custom speech server's voices are read from `<base URL>/audio/voices` only, the path Kokoro-FastAPI, Speaches and LocalAI share; other servers keep the text field, and Custom… takes any voice. No speaker choice for now (#6482).
 - The desktop server runs as its own process and keeps working after the app quits, by default and with no idle shutdown: defining idle while background jobs wake each other is a trap. Quitting never asks about it, not even the first time: the app just quits and the server follows the setting. Users stop it with Quit and Stop Server or Settings; administrators turn background off with `desktopBackgroundServer: false` in the policy file. Start at login starts only the server. Native notifications come from a separate notifier, on macOS for every notification. A user-started update restarts the server even while an agent works (decided in the server-process plan).
@@ -25,6 +28,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Scheduled git sync of agents or dotfiles is a cron or launchd job on the user's side (#4323).
 - A catalog of agents pulled from git repositories is declined as one company's need (#4501); it fits an extension. A bundle of agent, plugin and ready MCP server would be considered. Private skills catalogs exist (#4494).
 - Several instances under one hub: later.
+- The host Node.js floor does not follow Node security releases: patching Node is the host's job, and a hard gate in `install.sh` breaks installs on distros that ship the patch later. The desktop picks up patched Node through Electron updates (#8425).
 - Isolated spaces are unfinished. Nothing else builds on them yet.
 
 ## Localization
@@ -33,6 +37,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Composer
 
+- Up starts prompt history in an empty composer. Editing a recalled prompt returns the arrows to the editor. Skip entries with no text or restorable files. No toggle.
 - No prompt optimizer. Mid-session the agent already sees more than a rewriter would, and that is the reason to give.
 - Autocomplete: no resizing, no favorites, no word completion.
 - The composer is moving off CodeMirror, so nothing new builds on CodeMirror.
@@ -44,19 +49,25 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Chat
 
-- Chat width has two values, Default and Wider. A full-width transcript was retired (2026-11) and stored Full settings read as Wider; a request to bring it back is declined.
+- In the focused transcript, plain Up/Down scroll and Alt+Up/Down step between prompts. No setting ([#4542](https://github.com/openchamber/openchamber/issues/4542)).
+- An address written without a protocol becomes a link only as a lowercase host under `com`, `org`, `net`, `io`, `dev`, `ai` or `ua`, or as `localhost` or `127.0.0.1` with a port. Other endings stay text, because file names such as `README.md` and `main.rs` are valid domains; a new ending is added only when the maintainer names it (decided in session, 2026-12-10).
+- Chat width has three values, Default, Wider and Full. Full was retired in 2026-11 and brought back in 2026-12 because users missed it; it re-wraps once per panel toggle like the others.
 
 ## Sessions and sidebar
 
 - The chat follows a streaming reply with its spring glide. Landing each block at once was tried for CPU and looked broken in use; it and a setting to choose between the two are declined (`lib/scroll/DOCUMENTATION.md`).
+- The chat has one activity view. What a turn hides can be brought back by a switch that is off by default (text between steps, all steps open); a selector of view modes (Compact, Show notes, Expanded) is declined ([#8251](https://github.com/openchamber/openchamber/issues/8251)).
+- A send leaves the prompt above the composer with the previous answer in view, and the follow stops only where a reply taller than the screen starts. Placing the sent prompt at the top of the viewport with nothing following the reply shipped once and users read it as a bug; it and a setting to turn the follow off are declined, since scrolling up already releases it (`lib/scroll/DOCUMENTATION.md`).
 - No cross-session message bus (#3757). Agents already send to and read other sessions through the `openchamber` tool.
 - Chats are isolated sessions.
+- Moving a session to another machine changes where the same work continues. The initiating window follows it, the source session is removed after confirmation, and old links point to the new place.
 - Chats have their own defaults (Settings → Sessions → Chats: model, thinking level, agent) for every new chat, including chats an agent tool starts and chats from a scheduled task set to use session defaults. An empty field uses New sessions. VS Code reads the shared Chats values and has no Chats section of its own yet (a separate todo, #7226).
 - No built-in Recent section. Users build their own sidebar sections, a Recent one included.
 - In work rows show the project as an icon; the header and Work Status name it. Users give projects distinct icons.
 - Cmd+P shows no session status dot; a separate overview view is the plan. No manual unread mark.
 - The agent's todo list is not editable from the UI until OpenCode has an API for the current list.
 - VS Code sessions enter In work only by hand.
+- The pinned row above the chat is in the phone and tablet app only: no row on desktop, in a narrow desktop window, in VS Code, Mini Chat or a secondary chat column. It holds the chat's pinned messages and the notes and plans pinned to it. A note taken from another chat never shows in it, even when pinned here, and stays in Work status. A session on another machine shows pinned messages only, since its notes and plans are text copies (decided in session, 2026-12-19). An open chat search bar is drawn over the end of the row, as over the lead strip; the row neither hides nor moves for it (decided in session, 2026-12-20).
 - In work lists only works that no shown section of the user's own lists (#6220); sections filtered by state and groups of projects take nothing, time filters do take. No per-section switch and no first-match order.
 - A pinned work stays out of In work unless "Also in work" on Pinned is on, off by default and one value for all devices. Done on a pinned worktree never archives it.
 - Notes and todos in project files are opt-in.
@@ -65,10 +76,15 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - The Workflows panel is a list (needs you, running, saved workflows, history grouped by workflow with the last 5 and "Show N more", no deletion besides keeping at most 500 finished runs per workflow) and a run with Progress, Result and Script; there is no Log tab. It shows in every project even with workflows off, as an empty state with Enable, except where enterprise policy forbids them. A finished run opens on Result, a failed one on Progress with the failed agent open; the wide panel's live-agents column shows only while the run goes. Run again uses the workflow file's current version; saved workflows declare args in meta for a form before a run (decided 2026-12).
 - A workflow's `ask()` returns `{ choice, note }` always and pushes as soon as it is asked, even while other agents of the run still work. A question from a run started in the Workflows panel is answered in that panel (Needs you and the push open it); a run an agent proposed shows its question card in that agent's chat.
 - The Scheduled Tasks target picker lists root sessions at rest and finds subagents only by search, each named as its parent's subagent; `ownWork` workers never appear (OPE-374, #6315).
+- A hub never approves a synced loop on a machine: the loop's check and prompt run there, so it is approved only at that machine. A machine that does not advertise `node.schedule-approval.v1` would take a hub's enable as approval, so the hub refuses to turn on any of its tasks until it updates ([#8953](https://github.com/openchamber/openchamber/pull/8953)).
+- The hub's Scheduled tasks page shows the paired machines' tasks and manages them fully, create and edit included, with phones as the main target (decided by the maintainer, 2026-12-17).
 - A subsession in a folder outside every project (a removed worktree, a folder outside the projects) shows under its parent and opens through the parent's folder; its own folder is never registered. A root session there stays hidden, except one in a linked checkout that Git confirms belongs to a repository inside a registered folder: it shows and opens under that project in Projects, In work and search, unless the user declined its folder trust. A separate clone stays hidden ([#7343](https://github.com/openchamber/openchamber/pull/7343)).
 - The agent's sidebar row shows no running/finished count of its `ownWork` sessions: they keep the row working and sit in its subtree.
+- A child session's report or workflow report that a lead picks up while it works stays a row inside that turn's work, which folds once at the answer; a report that arrives after an answer opens a turn. Six small turns for one request with five reports read as noise (decided 2026-12).
 - A lead decides what its `ownWork` sessions ask; it is never a proxy for their questions. Its digest's Needs you holds only the lead's own questions, never a count of its children's pending permissions or questions. A lead stays one session with a brief and a digest: no per-lead task tracker, groups of leads or lead workspaces.
+- A lead's Chat shows only the conversation with the user: their messages, the lead's direct replies and what it published. Replies from background turns (after a child's report or a background command) stay in Activity, with no notice or row in Chat pointing at them; whoever wants the intermediate talk opens Activity. The lead's rules make it publish what the user needs from a background turn ([#8932](https://github.com/openchamber/openchamber/issues/8932), [#9052](https://github.com/openchamber/openchamber/issues/9052)).
 - Between sessions, an idle session has answered: nothing an agent asked another session for waits on that session's subagents, workflow agents or `ownWork` sessions. Signals for the user and for review keep waiting on them, because the parent wakes again on each result: the "ready" notification, the extensions' `turn-finished` event and automatic review.
+- Notification templates have a `{machine_name}` variable, so notices from two machines working in the same repository can be told apart ([#8956](https://github.com/openchamber/openchamber/pull/8956)).
 
 ## Source control and board
 
@@ -99,6 +115,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A host capability over providers covers all of them; the extension filters to the ones it wants. No per-provider lists in the manifest for reading or switching accounts ([#7303](https://github.com/openchamber/openchamber/issues/7303)).
 - Extensions do not write the user's model preferences, such as the order of favorites ([#6745](https://github.com/openchamber/openchamber/issues/6745)).
 - `contributes.links.urls.origin` takes a subdomain wildcard (`https://*.example.com`) that matches subdomains at any depth but not the apex, with no public-suffix check; an exact origin wins over a wildcard. One extension can then serve a service whose tenants each get their own subdomain ([#7621](https://github.com/openchamber/openchamber/pull/7621)).
+- A control that opens an extension's panel, such as a tool card's `card.open` button, shows only where that panel can open. On the phone it requires `panel.mobile`. For a rail panel it is hidden in Mini Chat, outside the extension's folders, without a chat or project in view, or when the card's session folder differs from the view. Dialog controls do not inherit those rail-only restrictions. A button that only explains why nothing opens is noise on every card ([#7994](https://github.com/openchamber/openchamber/pull/7994)).
 
 ## Providers and quotas
 
@@ -106,7 +123,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A provider-requested retry wait is respected (OpenCode caps it at 15 minutes); no setting or button to retry sooner ([#6014](https://github.com/openchamber/openchamber/issues/6014), [#5224](https://github.com/openchamber/openchamber/issues/5224)).
 - An agent wrapped as a model provider (Hermes and the like) gets no special handling of its nonstandard stream events; its integration translates them into events OpenCode understands ([#5604](https://github.com/openchamber/openchamber/issues/5604)).
 - Several accounts for search providers wait until OpenCode supports them ([#7034](https://github.com/openchamber/openchamber/issues/7034)).
-- Custom provider model discovery is a one-time prefill triggered by a button in the custom provider form, and is refused in enterprise mode (#4193).
+- New custom providers default to Automatic on OpenCode 2.6+; existing manual providers stay Manual. Manual keeps one-time model prefill (#4193). Enterprise mode refuses both setup paths.
 - OpenRouter OAuth goes directly through OpenChamber, without a wrapper service.
 - Stats shows the cost OpenCode recorded. No estimated cost for subscriptions from catalog prices: real per-request prices differ per model, so an estimate would be invented ([#7152](https://github.com/openchamber/openchamber/issues/7152)).
 - Stats periods: the fixed chips plus one custom from–to date picker. No billing-cycle presets, since every provider counts its cycle differently ([#6996](https://github.com/openchamber/openchamber/issues/6996), [#6184](https://github.com/openchamber/openchamber/issues/6184)).
@@ -123,8 +140,13 @@ Features that send a question to a classification model.
 - Declined: collapsing noisy tool output, semantic search in settings, skill or command chips, a stuck-agent detector, a "said done but wasn't" check, automatic review on completion, automatic pick of a pull request remote, and anything that sends diffs or code. Changed files are not a done signal, because agents share one checkout.
 - One call per turn at most, with questions batched into it. Each feature has its own setting and is off until the user turns it on.
 - Criteria are general common sense, never phrases taken from one user's messages.
+- Safety net: a write to the agent's own pull request (open it for its branch, edit title, description or draft state, upload its screenshots to a secret gist) runs without a card. The server does not prove ownership, and a decision shared across sessions for the same write is fine: a PR write is easy to undo. Comments, merges, closes and other people's repositories still ask (decided by the maintainer, 2026-12-11).
 
 ## Releases
 
 - 1.x is not maintained. Users of a plugin that only supports 1.x ask its author to port it to OpenCode 2.x.
 - Update notes live in Settings > About.
+
+## Contributions
+
+- A pull request needs no accepted feature request to stay open. One with no issue, or linking a request that is not `accepted`, goes through the normal triage round, which judges the feature on its merits and brings the maintainer only a real product question. The only automatic close is an outside PR that links an `in-house` issue (decided in session, 2026-12-09).

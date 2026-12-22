@@ -6,11 +6,13 @@ import { containedMkdirPath, containedRenamePaths, isPathWithinRoot } from './wo
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
-import { registerRemovalRoutes } from './removal-routes.js';
+import { registerRemovalRoutes, type RemovalRouteDependencies } from './removal-routes.js';
 import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
-import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
+import { setPreviewHeaders, setRawFileHeaders } from './file-response-headers.js';
+import { registerRevealRoutes } from './reveal-routes.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
+import { parseFileNameQuery } from './relative-path-query.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
 import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, listUntrackedFolders, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
@@ -25,7 +27,7 @@ import { isString } from '../shared/guards.js';
 import nodeFsPromises from 'node:fs/promises';
 import nodePath from 'node:path';
 import type nodeOs from 'node:os';
-import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
+import type { spawn as nodeSpawn } from 'node:child_process';
 import { spawnGit, type StartGit } from '../git-process/index.js';
 import type { FileHandle } from 'node:fs/promises';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -69,7 +71,7 @@ interface DirectoryNormalizer {
 const isBoxedString = (value: unknown): value is { trim(): string } =>
   Object.prototype.toString.call(value) === '[object String]';
 
-export interface FsRouteDependencies {
+export interface FsRouteDependencies extends Pick<RemovalRouteDependencies, 'resolveProjectDirectory' | 'openCodeSharesFilesystem'> {
   os: Pick<typeof nodeOs, 'homedir'>;
   path: typeof nodePath;
   fsPromises: typeof nodeFsPromises;
@@ -78,11 +80,6 @@ export interface FsRouteDependencies {
   platform?: NodeJS.Platform;
   crypto: Pick<Crypto, 'randomUUID'>;
   normalizeDirectoryPath: DirectoryNormalizer;
-  resolveProjectDirectory: (req: Request) => Promise<{
-    directory: string | null;
-    requestedDirectory?: string | null;
-    error?: string | null;
-  }>;
   buildAugmentedPath: () => string;
   resolveGitBinaryForSpawn: () => string;
   resolveRipgrepBinary?: () => Promise<string | null>;
@@ -135,7 +132,6 @@ const pruneOutsideFileGrants = () => {
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
 const PREVIEW_GRANT_MAX_ENTRIES = 256;
-const PREVIEW_SANDBOX_POLICY = 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads';
 
 const createPreviewGrants = ({ crypto = globalThis.crypto, now = () => Date.now() }: {
   crypto?: Pick<Crypto, 'randomUUID'>; now?: () => number;
@@ -522,27 +518,6 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const realpathCache = createRealpathCache({ realpath: fsPromises.realpath.bind(fsPromises) });
   const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath, managedRoots, chatsRoots });
 
-  const spawnDetached = (command: string, args: string[]) => new Promise<void>((resolve, reject) => {
-    let child: ChildProcess;
-    try {
-      child = spawn(command, args, { windowsHide: true, stdio: 'ignore', detached: true });
-    } catch (error) {
-      reject(new Error('Failed to launch file browser', { cause: error }));
-      return;
-    }
-    const onError = (error: Error) => {
-      child.removeListener('spawn', onSpawn);
-      reject(new Error('Failed to launch file browser', { cause: error }));
-    };
-    const onSpawn = () => {
-      child.removeListener('error', onError);
-      child.unref();
-      resolve();
-    };
-    child.once('error', onError);
-    child.once('spawn', onSpawn);
-  });
-
   const execJobs = createExecJobStore();
   const commandTimeoutMs = createCommandTimeoutMs();
   const gitReadCacheTtlMs = createGitReadCacheTtlMs();
@@ -843,10 +818,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
 
   const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: startGit, resolveGitBinary: resolveGitBinaryForSpawn });
   app.get('/api/fs/find-by-name', async (req, res) => {
-    const name = isStringInput(req.query.name) ? req.query.name.trim() : '';
-    if (!name || name.length > 255 || name === '.' || name === '..' || /[/\\*?[\]:]/.test(name)) {
-      return res.status(400).json({ error: 'A plain file name is required' });
-    }
+    const raw = isStringInput(req.query.name) ? req.query.name : '';
+    const name = parseFileNameQuery(raw);
+    if (!name) return res.status(400).json({ error: 'A plain file name or a relative path suffix is required' });
     const project = await resolveProjectDirectory(req);
     if (!project.directory) {
       return res.status(400).json({ error: project.error || 'Active workspace is required' });
@@ -1153,20 +1127,8 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       }
 
       const ext = path.extname(canonicalPath).toLowerCase();
-      const mimeType = FILE_MIME_MAP[ext] || 'application/octet-stream';
-
-      const download = req.query.download === 'true';
-      if (download) {
-        const fileName = path.basename(canonicalPath);
-        const asciiOnly = fileName.replace(/[^\p{ASCII}]/gu, '');
-        const fallback = asciiOnly || 'file';
-        const encoded = encodeURIComponent(fileName);
-        res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
-      }
-
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Referrer-Policy', 'no-referrer');
-      res.setHeader('Accept-Ranges', 'bytes');
+      const mimeType = ext === '.xhtml' ? 'application/xhtml+xml' : FILE_MIME_MAP[ext] || 'application/octet-stream';
+      setRawFileHeaders(res, mimeType, path.basename(canonicalPath), req.query.download === 'true');
 
       const range = resolveByteRange(req.headers?.range, stats.size);
       if (range.kind === 'unsatisfiable') {
@@ -1268,13 +1230,16 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         path,
         os,
         normalizeDirectoryPath,
-        managedRoots,
+        managedRoots: [],
       });
       if (!resolved.ok) {
-        return res.status(400).json({ error: resolved.error });
+        return res.status(403).json({ error: 'File is outside preview read root' });
       }
 
       const canonicalPath = await fsPromises.realpath(resolved.resolved);
+      if (!isPathWithinRoot(canonicalPath, grant.readRoot, path, os)) {
+        return res.status(403).json({ error: 'File is outside preview read root' });
+      }
 
       const stats = await fsPromises.stat(canonicalPath);
       if (!stats.isFile()) {
@@ -1284,16 +1249,11 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(413).json({ error: 'File too large to serve' });
       }
 
-      const withinReadRoot = isPathWithinRoot(canonicalPath, grant.readRoot, path, os);
-      if (req.query?.inline === '1' && !withinReadRoot) return res.status(403).json({ error: 'File is outside preview read root' });
       const ext = path.extname(canonicalPath).toLowerCase();
       const mimeType = FILE_MIME_MAP[ext] || 'application/octet-stream';
       const bytes = await fsPromises.readFile(canonicalPath);
       const content = mimeType === 'text/html' ? injectPreviewBridge(bytes) : bytes;
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', PREVIEW_SANDBOX_POLICY);
-      if (withinReadRoot && !res.getHeader('Access-Control-Allow-Origin')) res.setHeader('Access-Control-Allow-Origin', 'null');
+      setPreviewHeaders(res);
       return res.type(mimeType).send(content);
     } catch (error) {
       const err = error;
@@ -1309,7 +1269,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   });
 
   registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied });
-  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
+  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, openCodeSharesFilesystem: dependencies.openCodeSharesFilesystem, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
 
   app.post('/api/fs/upload', async (req, res) => {
     const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
@@ -1488,49 +1448,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  app.post('/api/fs/reveal', async (req, res) => {
-    const { path: targetPath } = hasBodyFields(req.body) ? req.body : {};
-    if (!targetPath || !isStringInput(targetPath)) {
-      return res.status(400).json({ error: 'Path is required' });
-    }
-
-    try {
-      const resolved = path.resolve(targetPath.trim());
-      await fsPromises.access(resolved);
-
-      if (platform === 'darwin') {
-        const stat = await fsPromises.stat(resolved);
-        if (stat.isDirectory()) {
-          await spawnDetached('open', [resolved]);
-        } else {
-          await spawnDetached('open', ['-R', resolved]);
-        }
-      } else if (platform === 'win32') {
-        const stat = await fsPromises.stat(resolved);
-        if (stat.isDirectory()) {
-          await openWindowsFolder(spawn, resolved);
-        } else {
-          await selectInWindowsExplorer(spawn, resolved);
-        }
-      } else {
-        const stat = await fsPromises.stat(resolved);
-        const dir = stat.isDirectory() ? resolved : path.dirname(resolved);
-        await spawnDetached('xdg-open', [dir]);
-      }
-
-      return res.json({ success: true, path: resolved });
-    } catch (error) {
-      const err = error;
-      if (isErrorObject(err) && err.code === 'ENOENT') {
-        return res.status(404).json({ error: 'Path not found' });
-      }
-      if (isOsPermissionError(err)) {
-        return sendOsPermissionDenied(res, 'Access to path denied');
-      }
-      console.error('Failed to reveal path:', error);
-      return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to reveal path' });
-    }
-  });
+  registerRevealRoutes(app, { fsPromises, path, platform, spawn, sendOsPermissionDenied });
 
   app.post('/api/fs/exec', async (req, res) => {
     const { commands, cwd, background } = hasBodyFields(req.body) ? req.body : {};

@@ -2,7 +2,7 @@ import React from 'react';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { createPortal, flushSync } from 'react-dom';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
+import { ChatTranscriptDirectoryContext, useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSessionDirectory } from '@/sync/sync-context';
 import { useInputStore } from '@/sync/input-store';
@@ -17,6 +17,7 @@ import { summarizeSelectionForNotes } from '@/lib/smallModel';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useElementSize } from '@/hooks/useElementSize';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -30,23 +31,19 @@ import {
     useMobileCommentDraft,
 } from '../composer/comment/MobileCommentComposerContext';
 import { appendWithLineBreaks } from '../composer/text';
-import { SelectionApprovalButton } from './SelectionApprovalButton';
+import { SelectionQuickReplyGroup } from './SelectionQuickReplyGroup';
 import { SelectionCommentInput } from './SelectionCommentInput';
 import { ExplainSelectionButton } from '../explain/ExplainSelectionButton';
+import { useSelectionCommentDictation } from '@/hooks/useSelectionCommentDictation';
 import { useSelectionCommentState } from './useSelectionCommentState';
-import { GUEST_ITEM_MESSAGE_TEXT_MAX } from '@openchamber/sdk';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
-import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
-import { runGuestAction } from '@/lib/guests/run-action';
 import { rangeToMarkdown, trimSelectionValue, wrapMarkdownSelectionForChat } from './selectionMarkdown';
+import { useGuestSelectionActions } from './useGuestSelectionActions';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
-import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
-import { answerRootOfSelection, ownsSelection } from './selectionOwner';
+import { noteOrigin, ownedSelectionRange, renderedDiffHost } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { useCommentAnchorRestore } from '@/hooks/useCommentAnchorRestore';
 import {
@@ -99,6 +96,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const [selectedAnchor, setSelectedAnchor] = React.useState<ChatQuoteAnchor | null>(null);
   const { commentMode, commentModeRef, commentText, setCommentMode, setCommentText, resetComment, isCommentProtected } = useSelectionCommentState();
   const pendingSelectionRef = React.useRef<SelectionPayload | null>(null);
+  const { dictationKey: commentDictationKey, adoptDictation, startDictationScope, closeDictation } = useSelectionCommentDictation(containerRef);
   const { commentRects, setCommentRects, updateCommentRects } = useCommentQuoteRects(pendingSelectionRef, commentMode);
 
   const commentImagePaste = useCommentImagePaste();
@@ -108,6 +106,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const [notesBusy, setIsAddingToNotes] = React.useState(false);
   const notesSelectionRef = React.useRef<SelectionPayload | null>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);
+  const [measureMenu, menuSize] = useElementSize<HTMLDivElement>();
+  const setDesktopMenu = React.useCallback((menu: HTMLDivElement | null) => {
+    menuRef.current = menu;
+    const stop = measureMenu(menu);
+    return () => { menuRef.current = null; stop?.(); };
+  }, [measureMenu]);
   const menuWidthRef = React.useRef(DESKTOP_MENU_FALLBACK_WIDTH_PX);
   const menuHeightRef = React.useRef(DESKTOP_MENU_FALLBACK_HEIGHT_PX);
   const anchorRectRef = React.useRef<DOMRect | null>(null);
@@ -116,13 +120,13 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const isMenuVisibleRef = React.useRef(false);
   const activeAddToChatCleanupRef = React.useRef<(() => void) | null>(null);
   const currentSessionId = useChatSessionSelection().sessionId;
+  const nestedTranscript = React.useContext(ChatTranscriptDirectoryContext) !== null;
   const { focusInput: focusColumnInput, pinned: columnPinned } = useChatColumnActions();
   const newSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft?.open);
   const addContextDraft = useInlineCommentDraftStore((state) => state.addDraft);
   const setPendingInputText = useInputStore((state) => state.setPendingInputText);
   const requestBtwComposer = useInputStore((state) => state.requestBtwComposer);
   const isMobile = useUIStore((state) => state.isMobile);
-  const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const projects = useProjectsStore((state) => state.projects);
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const effectiveDirectory = useEffectiveDirectory();
@@ -151,6 +155,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   }, []);
 
   const hideMenu = React.useCallback(() => {
+    closeDictation();
     const ended = pendingSelectionRef.current;
     pendingSelectionRef.current = null;
     anchorRectRef.current = null;
@@ -177,7 +182,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     setSelectedAnchor(null);
     resetComment();
     isMenuVisibleRef.current = false;
-  }, [resetComment]);
+  }, [closeDictation, resetComment]);
 
   React.useEffect(() => hideMenu, [currentSessionId, newSessionDraftOpen, hideMenu]);
 
@@ -201,7 +206,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const centerX = getDesktopClampedX(rect.left + rect.width / 2, window.innerWidth, menuWidthRef.current);
     return {
       x: Math.round(centerX - menuWidthRef.current / 2),
-      y: Math.round(placement === 'above' ? y - menuHeightRef.current : y),
+      y: Math.round(y),
       placement,
     };
   }, [containerRef]);
@@ -266,29 +271,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   }, [addMarkdownToChat, getDesktopPosition, hideMenu, isMobile, position.show]);
 
   React.useLayoutEffect(() => {
-    if (!position.show || isMobile || !menuRef.current) {
-      return;
-    }
-
-    const measuredWidth = menuRef.current.offsetWidth;
-    const measuredHeight = menuRef.current.offsetHeight;
-    const widthChanged = Number.isFinite(measuredWidth) && measuredWidth > 0 && measuredWidth !== menuWidthRef.current;
-    const heightChanged = Number.isFinite(measuredHeight) && measuredHeight > 0 && measuredHeight !== menuHeightRef.current;
-    if (!widthChanged && !heightChanged) {
-      return;
-    }
-
-    if (widthChanged) {
-      menuWidthRef.current = measuredWidth;
-    }
-    if (heightChanged) {
-      menuHeightRef.current = measuredHeight;
-    }
+    if (!position.show || isMobile || !menuSize?.width || !menuSize.height) return;
+    menuWidthRef.current = Math.round(menuSize.width);
+    menuHeightRef.current = Math.round(menuSize.height);
     const rect = anchorRectRef.current;
-    if (rect) {
-      setPosition((prev) => ({ ...prev, ...getDesktopPosition(rect) }));
-    }
-  }, [commentMode, commentText, getDesktopPosition, isMobile, position.show]);
+    if (rect) setPosition((prev) => ({ ...prev, ...getDesktopPosition(rect) }));
+  }, [getDesktopPosition, isMobile, menuSize, position.show]);
 
   const followAnchor = React.useCallback(() => {
     const pending = pendingSelectionRef.current;
@@ -357,7 +345,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const text = trimSelectionValue(selection.toString());
+    const selectionText = selection.toString();
+    const text = trimSelectionValue(selectionText);
 
     if (!text && pendingSelectionRef.current && !pendingSelectionRef.current.range) {
       return;
@@ -370,8 +359,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const range = selection.getRangeAt(0);
-    if (answerSelection ? !container.contains(answerRootOfSelection(range)) : !ownsSelection(container, range)) {
+    const range = ownedSelectionRange(container, selection.getRangeAt(0), answerSelection);
+    if (!range) {
       if (!isDraggingRef.current) {
         hideMenu();
       }
@@ -381,13 +370,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const measuredRange = resolveShadowSelectionRange(range, text) ?? range;
     const rect = measuredRange.getBoundingClientRect();
 
-    const anchorElement = range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement;
+    const anchorElement = renderedDiffHost(range.startContainer)
+      ?? (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement);
     const replaced = pendingSelectionRef.current;
     pendingSelectionRef.current = {
       plainText: text,
-      markdownText: rangeToMarkdown(range, text),
+      markdownText: rangeToMarkdown(range, selectionText, measuredRange),
       rect,
       messageId: anchorElement?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? null,
       range: measuredRange.cloneRange(),
@@ -434,7 +422,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     };
 
     document.addEventListener('selectionchange', handleSelectionChange);
-    
     container.addEventListener('mousedown', handleMouseDown);
     document.addEventListener('mouseup', handleMouseUp);
 
@@ -492,11 +479,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     });
   }, [commentModeRef, containerRef, frameSelections, hideMenu, isCommentProtected, readingKey, showMenu]);
 
-  const handleAddToChat = React.useCallback(() => {
-    if (!selectedTextMarkdown) return;
-    addMarkdownToChat(selectedTextMarkdown);
-  }, [addMarkdownToChat, selectedTextMarkdown]);
-
   const handleAskOpenChamber = React.useCallback(() => {
     if (!currentSessionId || !selectedTextMarkdown) return;
     requestBtwComposer({
@@ -539,11 +521,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     activeAddToChatCleanupRef.current = null;
     discardPastedImages();
     setSelectedAnchor(captureCommentAnchor());
+    startDictationScope();
     setCommentText(initialText);
     setCommentMode(true);
     updateCommentRects();
     window.getSelection()?.removeAllRanges();
-  }, [captureCommentAnchor, discardPastedImages, selectedTextMarkdown, setCommentMode, setCommentText, updateCommentRects]);
+  }, [captureCommentAnchor, discardPastedImages, selectedTextMarkdown, setCommentMode, setCommentText, startDictationScope, updateCommentRects]);
 
   const handleOpenComment = React.useCallback(() => openComment(''), [openComment]);
 
@@ -553,7 +536,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     messageId: readingKey,
     readDraft: () => (commentMode && selectedAnchor ? {
       plainText: selectedText, markdownText: selectedTextMarkdown, messageId: selectedMessageId,
-      anchor: selectedAnchor, commentText, pastedImages: snapshotPastedImages(),
+      anchor: selectedAnchor, commentText, pastedImages: snapshotPastedImages(), dictationKey: commentDictationKey,
     } : null),
     restore: (draft, range) => {
       pendingSelectionRef.current = { plainText: draft.plainText, markdownText: draft.markdownText, messageId: draft.messageId, rect: range.getBoundingClientRect(), range };
@@ -562,6 +545,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       activeAddToChatCleanupRef.current?.();
       activeAddToChatCleanupRef.current = null;
       setSelectedAnchor(draft.anchor);
+      adoptDictation(draft.dictationKey);
       setCommentText(draft.commentText);
       setCommentMode(true);
       updateCommentRects();
@@ -636,12 +620,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     });
   }, [addContextDraft, attachCitedImages, commentText, focusColumnInput, hideMenu, mobileCommentController, selectedAnchor, selectedMessageId, selectedTextMarkdown, t]);
 
-  const getApprovalSelection = React.useCallback(() => {
+  const getReplySelection = React.useCallback(() => {
     if (!pendingSelectionRef.current || !selectedTextMarkdown) return null;
     return { markdownText: selectedTextMarkdown, messageId: selectedMessageId, anchor: captureCommentAnchor() };
   }, [captureCommentAnchor, selectedMessageId, selectedTextMarkdown]);
 
-  const finishApproval = React.useCallback(() => {
+  const finishReply = React.useCallback(() => {
     hideMenu();
     window.getSelection()?.removeAllRanges();
   }, [hideMenu]);
@@ -674,7 +658,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       const saved = await useProjectContextStore.getState().createNote(currentProjectRef, {
         body: insight,
         source: 'selection',
-        ...(currentSessionId ? { origin: { sessionId: currentSessionId } } : {}),
+        ...(currentSessionId ? { origin: noteOrigin(currentSessionId, nestedTranscript ? null : selectedMessageId) } : {}),
       });
       if (!saved) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
@@ -690,7 +674,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     } finally {
       setIsAddingToNotes(false);
     }
-  }, [currentProjectRef, currentSessionId, hideMenu, selectedText, selectedTextMarkdown, t]);
+  }, [currentProjectRef, currentSessionId, hideMenu, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
+
+  const { selectionActions, runSelectionAction } = useGuestSelectionActions({
+    entries: guestActions, sessionId: currentSessionId, messageId: selectedMessageId,
+    directory: selectionDirectory, text: selectedTextMarkdown, onRun: hideMenu, t,
+  });
 
   if (!position.show) return null;
   const isAddingToNotes = notesBusy && notesSelectionRef.current === pendingSelectionRef.current;
@@ -710,28 +699,15 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     )
     : null;
 
-  const selectionActions = currentSessionId && selectedMessageId ? guestActionsWhere(guestActions, 'selection') : [];
-  const runSelectionAction = (entry: GuestActionEntry) => {
-    if (!currentSessionId || !selectedMessageId) return;
-    void runGuestAction(entry, {
-      kind: 'selection',
-      action: entry.action.id,
-      sessionId: currentSessionId,
-      directory: selectionDirectory || null,
-      messageId: selectedMessageId,
-      text: selectedTextMarkdown.slice(0, GUEST_ITEM_MESSAGE_TEXT_MAX),
-    }, t);
-    hideMenu();
-  };
-
-  const approvalButton = currentSessionId && selectedMessageId
-    ? <SelectionApprovalButton mobile={isMobile} getSelection={getApprovalSelection} onSuccess={finishApproval} />
-    : null;
+  const quickReplyGroup = currentSessionId && selectedMessageId ? (
+    <SelectionQuickReplyGroup mobile={isMobile} getSelection={getReplySelection} onSuccess={finishReply} />
+  ) : null;
 
   const commentInput = (
     <SelectionCommentInput
       value={commentText}
       onChange={setCommentText}
+      fieldKey={commentDictationKey}
       onSubmit={handleAttachComment}
       onCancel={hideMenu}
       imagePaste={commentImagePaste}
@@ -751,6 +727,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
           'oc-glass-popover oc-glass-floating rounded-2xl',
           'p-2',
           'safe-area-bottom',
+          'max-h-[calc(100dvh-1rem)] overflow-y-auto',
           'transition-[opacity,transform] duration-200 ease-out will-change-[opacity,transform]',
           isOpening ? 'opacity-0 translate-y-[4px]' : 'opacity-100 translate-y-0'
         )}
@@ -759,7 +736,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
         }}
       >
         <div className="flex flex-col gap-2">
-          <div className={cn('gap-2', canReadAloud ? 'flex' : 'grid grid-cols-2')}>
+          <div className="flex gap-2">
             <button
               onClick={handleOpenMobileComment}
               className={cn(
@@ -775,27 +752,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               <Icon name="chat-1" className="h-5 w-5 flex-shrink-0" />
               <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.comment')}</span>
             </button>
-
-            <Tooltip>
-            <TooltipTrigger asChild>
-            <button
-              onClick={handleAddToChat}
-              className={cn(
-                'flex flex-[1_0_auto] items-center gap-2 rounded-xl px-3 py-2.5 text-start',
-                'text-sm font-medium leading-tight',
-                'bg-[var(--primary-base)] text-[var(--primary-foreground)]',
-                'active:opacity-80',
-                'transition-opacity duration-150'
-              )}
-              aria-label={t('chat.textSelection.title.addToCurrentChat')}
-              type="button"
-            >
-              <Icon name="add" className="h-5 w-5 flex-shrink-0" />
-              <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.addToInput')}</span>
-            </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}><TooltipLabelWithShortcut label={t('chat.textSelection.title.addToCurrentChat')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('add_selection_to_chat', shortcutOverrides), '')} /></TooltipContent>
-            </Tooltip>
 
             {canReadAloud ? (
               <button
@@ -874,9 +830,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                 <span className="min-w-0 whitespace-normal">{entry.action.label}</span>
               </button>
             ))}
-
-            {approvalButton}
           </div>
+
+          {quickReplyGroup}
         </div>
       </div>,
       document.body
@@ -888,11 +844,11 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     : null) ?? document.body;
   return createPortal(
     <div
-      ref={menuRef}
+      ref={setDesktopMenu}
       className="app-region-no-drag fixed z-50"
       style={{
         left: position.x,
-        top: position.y,
+        ...(position.placement === 'above' ? { bottom: `calc(100% - ${position.y}px)` } : { top: position.y }),
         visibility: anchorVisible ? undefined : 'hidden',
       }}
     >
@@ -995,12 +951,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
             </HoverTooltip>
           ))}
 
-          {approvalButton ? (
-            <>
-              <div className="mx-0.5 h-5 w-px shrink-0 bg-[var(--interactive-border)]" />
-              {approvalButton}
-            </>
-          ) : null}
+          {quickReplyGroup}
 
           {canReadAloud ? (
             <>

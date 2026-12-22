@@ -3,18 +3,26 @@ import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
 import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { describeSessionActionError } from './sessionActionError';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
 type DeleteSessionSource = {
   archivedBucket?: boolean;
   hardDelete?: boolean;
   skipConfirm?: boolean;
 };
+
+const removesForGood = (session: Session, source: DeleteSessionSource | undefined): boolean => (
+  source?.hardDelete === true || (source?.archivedBucket === true && Boolean(session.time?.archived))
+);
 
 type Args = {
   mobileVariant: boolean;
@@ -35,6 +43,7 @@ type Args = {
 
 export const useSessionActions = (args: Args) => {
   const { t } = useI18n();
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const editingIdRef = React.useRef(args.editingId);
   const editTitleRef = React.useRef(args.editTitle);
   const deleteSessionConfirmRef = React.useRef(args.deleteSessionConfirm);
@@ -68,22 +77,29 @@ export const useSessionActions = (args: Args) => {
   const handleSessionSelect = React.useCallback(
     (sessionId: string, sessionDirectory?: string | null) => {
       streamPerfMark('navigation.session_select');
-      useUIStore.getState().closeMainSurfaces();
-      if (mobileVariant) {
-        setSessionSwitcherOpen(false);
-      }
-
-      if (sessionId === useSessionUIStore.getState().currentSessionId) {
-        if (allowReselect) {
-          onSessionSelected?.(sessionId);
-        }
+      if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+        const title = useGlobalSessionsStore.getState().entityById.get(sessionId)?.title;
+        void vscodeApi.executeCommand('openchamber.openSessionInEditor', sessionId, title);
         return;
       }
-      streamPerfMark('navigation.session_state_set');
-      setCurrentSession(sessionId, sessionDirectory ?? null);
-      onSessionSelected?.(sessionId);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().closeMainSurfaces();
+        if (mobileVariant) {
+          setSessionSwitcherOpen(false);
+        }
+
+        if (sessionId === useSessionUIStore.getState().currentSessionId) {
+          if (allowReselect) {
+            onSessionSelected?.(sessionId);
+          }
+          return;
+        }
+        streamPerfMark('navigation.session_state_set');
+        setCurrentSession(sessionId, sessionDirectory ?? null);
+        onSessionSelected?.(sessionId);
+      });
     },
-    [allowReselect, mobileVariant, onSessionSelected, setCurrentSession, setSessionSwitcherOpen],
+    [allowReselect, mobileVariant, onSessionSelected, setCurrentSession, setSessionSwitcherOpen, vscodeApi],
   );
 
   const handleSessionDoubleClick = React.useCallback((sessionId: string, sessionTitle: string) => {
@@ -123,7 +139,7 @@ export const useSessionActions = (args: Args) => {
       source?: DeleteSessionSource,
       precomputed?: { descendantIds: string[] },
     ) => {
-      const shouldHardDelete = source?.archivedBucket === true || source?.hardDelete === true;
+      const shouldHardDelete = removesForGood(session, source);
       const effectiveDescendantIds = precomputed?.descendantIds
         ?? descendantIds;
       await runSessionSubtreeAction(
@@ -139,7 +155,7 @@ export const useSessionActions = (args: Args) => {
 
   const handleDeleteSession = React.useCallback(
     (session: Session, source?: DeleteSessionSource) => {
-      const shouldHardDelete = source?.archivedBucket === true || source?.hardDelete === true;
+      const shouldHardDelete = removesForGood(session, source);
       if (areChildSessionsWindowed()) {
         void resolveSessionSubtreeIds(session.id, descendantIds, shouldHardDelete).then((resolved) => {
           if (!resolved) toast.error(shouldHardDelete ? t('sessions.sidebar.session.delete.error') : t('sessions.sidebar.session.archive.error'));
@@ -167,7 +183,7 @@ export const useSessionActions = (args: Args) => {
     if (!deleteSessionConfirm) return;
     const { session, archivedBucket, descendantIds } = deleteSessionConfirm;
     setDeleteSessionConfirm(null);
-    await executeDeleteSession(session, { archivedBucket }, { descendantIds });
+    await executeDeleteSession(session, { hardDelete: archivedBucket }, { descendantIds });
   }, [executeDeleteSession, setDeleteSessionConfirm]);
 
   const handleRestoreSession = React.useCallback(

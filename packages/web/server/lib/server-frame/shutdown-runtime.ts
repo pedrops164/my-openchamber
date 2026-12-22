@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { isBoolean } from '../shared/object-guards.js';
 import { stopActiveCommands } from '../fs/exec-command.js';
+import { finalWritesSettled } from '../nodes/final-writes.js';
 
 type Cleanup = () => void | Promise<void | object>;
 type Stop = { stop: Cleanup };
@@ -29,9 +30,13 @@ interface ShutdownDependencies {
   contextObligatoryRuntime?: OptionalStop;
   sessionWarmingRuntime?: OptionalStop;
   sessionTodosRuntime?: OptionalStop;
+  usageHistoryRuntime?: OptionalStop;
+  openChamberAccountRuntime?: OptionalStop;
   autoReviewRuntime?: OptionalStop;
   prWatchRuntime?: OptionalStop;
   extensionWaitsRuntime?: OptionalStop;
+  laterPagesRuntime?: OptionalStop;
+  sessionLead?: OptionalStop;
   mergeFollowRuntime?: OptionalStop;
   messageQueueRuntime?: OptionalStop;
   dispatchResultsRuntime?: OptionalStop;
@@ -48,7 +53,6 @@ interface ShutdownDependencies {
   getOpenCodePort: () => number | null;
   getOpenCodeProcess: () => Close | null;
   setOpenCodeProcess: (value: null) => void;
-  killProcessOnPort: (port: number | null) => Promise<void>;
   waitForPortRelease: (port: number | null, timeoutMs: number) => Promise<boolean>;
   getServer: () => Server | null;
   getUiAuthController: () => { dispose: Cleanup } | null;
@@ -64,6 +68,7 @@ interface ShutdownDependencies {
   getRealtimeProxyRuntime: () => Stop | null;
   getDictationRuntime: () => Stop | null;
   getRelayService: () => Stop | null;
+  getServerAccount: () => { dispose: Cleanup } | null;
   getRelayReconcileTimer: () => Timer | null;
   getSpacesHost?: () => Close | null;
   stopFolderWatches?: Cleanup;
@@ -87,9 +92,13 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     contextObligatoryRuntime,
     sessionWarmingRuntime,
     sessionTodosRuntime,
+    usageHistoryRuntime,
+    openChamberAccountRuntime,
     autoReviewRuntime,
     prWatchRuntime,
     extensionWaitsRuntime = null,
+    laterPagesRuntime,
+    sessionLead,
     mergeFollowRuntime,
     messageQueueRuntime,
     dispatchResultsRuntime,
@@ -106,7 +115,6 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     getOpenCodePort,
     getOpenCodeProcess,
     setOpenCodeProcess,
-    killProcessOnPort,
     waitForPortRelease,
     getServer,
     getUiAuthController,
@@ -122,6 +130,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     getRealtimeProxyRuntime,
     getDictationRuntime,
     getRelayService,
+    getServerAccount,
     getRelayReconcileTimer,
     getSpacesHost = () => null,
     stopFolderWatches = () => {},
@@ -153,6 +162,8 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     extensionSessionEvents?.stop?.();
     extensionServiceLifetime?.stop?.();
     extensionWaitsRuntime?.stop?.();
+    laterPagesRuntime?.stop?.();
+    sessionLead?.stop?.();
     syncToHmrState();
     console.log('Starting graceful shutdown...');
     const exitProcess = isBoolean(options.exitProcess) ? options.exitProcess : getExitOnShutdown();
@@ -163,6 +174,8 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => getGuestSurfaceRuntime()?.stop(),
       () => getRealtimeProxyRuntime()?.stop(),
       () => getSpacesHost()?.close(),
+      () => getServerAccount()?.dispose(),
+      finalWritesSettled,
       () => getRelayService()?.stop(),
       () => getDictationRuntime()?.stop(),
       stopFolderWatches,
@@ -175,6 +188,8 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => contextObligatoryRuntime?.stop?.(),
       () => sessionWarmingRuntime?.stop?.(),
       () => sessionTodosRuntime?.stop?.(),
+      () => usageHistoryRuntime?.stop?.(),
+      () => openChamberAccountRuntime?.stop?.(),
       () => autoReviewRuntime?.stop?.(),
       () => prWatchRuntime?.stop?.(),
       () => mergeFollowRuntime?.stop?.(),
@@ -221,7 +236,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     }
 
     if (!shouldSkipOpenCodeStop()) {
-      const portToKill = getOpenCodePort();
+      const portToRelease = getOpenCodePort();
       const openCodeProcess = getOpenCodeProcess();
 
       if (openCodeProcess) {
@@ -234,9 +249,8 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
         setOpenCodeProcess(null);
       }
 
-      await killProcessOnPort(portToKill);
-      if (!(await waitForPortRelease(portToKill, 5000))) {
-        console.warn(`Timed out waiting for OpenCode port ${portToKill} to be released during shutdown`);
+      if (!(await waitForPortRelease(portToRelease, 5000))) {
+        console.warn(`Timed out waiting for OpenCode port ${portToRelease} to be released during shutdown`);
       }
     } else {
       console.log('Skipping OpenCode shutdown (external server)');

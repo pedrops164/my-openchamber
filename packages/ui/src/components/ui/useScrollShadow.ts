@@ -63,13 +63,22 @@ export const useScrollShadow = (
   }: UseScrollShadowOptions = {},
 ): void => {
   const visibleRef = React.useRef<ScrollShadowVisibility>("none");
+  const appliedRef = React.useRef<{ initialized: boolean; before: boolean; after: boolean; enabled: boolean }>({
+    initialized: false,
+    before: false,
+    after: false,
+    enabled: false,
+  });
 
   const checkOverflow = React.useCallback(() => {
     const el = elementRef.current;
     if (!el) return;
 
     if (!isEnabled) {
-      clearScrollShadowAttributes(el);
+      if (!appliedRef.current.initialized || appliedRef.current.enabled) {
+        clearScrollShadowAttributes(el);
+        appliedRef.current = { initialized: true, before: false, after: false, enabled: false };
+      }
       return;
     }
 
@@ -77,11 +86,11 @@ export const useScrollShadow = (
     const hasBefore =
       orientation === "vertical"
         ? el.scrollTop > offset + SUBPIXEL_TOLERANCE
-        : el.scrollLeft > offset + SUBPIXEL_TOLERANCE;
+        : Math.abs(el.scrollLeft) > offset + SUBPIXEL_TOLERANCE;
     let hasAfter =
       orientation === "vertical"
         ? el.scrollHeight - (el.scrollTop + el.clientHeight) > offset + SUBPIXEL_TOLERANCE
-        : el.scrollWidth - (el.scrollLeft + el.clientWidth) > offset + SUBPIXEL_TOLERANCE;
+        : el.scrollWidth - (Math.abs(el.scrollLeft) + el.clientWidth) > offset + SUBPIXEL_TOLERANCE;
 
     const effectiveHasBefore = hideTopShadow && orientation === "vertical" ? false : hasBefore;
 
@@ -89,13 +98,21 @@ export const useScrollShadow = (
       hasAfter = false;
     }
 
-    setScrollShadowAttributes(
-      el,
-      effectiveHasBefore,
-      hasAfter,
-      orientation === "vertical" ? "top" : "left",
-      orientation === "vertical" ? "bottom" : "right",
-    );
+    if (
+      !appliedRef.current.initialized
+      || !appliedRef.current.enabled
+      || appliedRef.current.before !== effectiveHasBefore
+      || appliedRef.current.after !== hasAfter
+    ) {
+      setScrollShadowAttributes(
+        el,
+        effectiveHasBefore,
+        hasAfter,
+        orientation === "vertical" ? "top" : "left",
+        orientation === "vertical" ? "bottom" : "right",
+      );
+      appliedRef.current = { initialized: true, before: effectiveHasBefore, after: hasAfter, enabled: true };
+    }
 
     const next: ScrollShadowVisibility = effectiveHasBefore && hasAfter
       ? "both"
@@ -132,7 +149,11 @@ export const useScrollShadow = (
     const mutationObserver =
       observeMutations && typeof MutationObserver !== "undefined" ? new MutationObserver(throttledCheck) : null;
 
-    checkOverflow();
+    if (isLayoutAnimating()) {
+      runWhenLayoutSettled(throttledCheck);
+    } else {
+      checkOverflow();
+    }
 
     el.addEventListener("scroll", handleScroll, { passive: true });
     resizeObserver?.observe(el);

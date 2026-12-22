@@ -1,19 +1,21 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectLocalImage } from '../markdown-image-grants/inspect-image.js';
-import { isString } from '../shared/guards.js';
+import { asNonEmptyString, isString } from '../shared/guards.js';
 import { isOperatorChildSession } from '../session-lineage.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import type { LocalImageInspection } from '../markdown-image-grants/inspect-image.js';
 import type { ControlInput, ActionContext } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createSharePagesRuntime } from '../share-pages/runtime.js';
+import { renderShareResult } from '../share-pages/tool-result.js';
 
 export type PageImageInspection = { source: string } & (LocalImageInspection | { status: 'too-heavy'; size: number });
 export interface PageAnswerInput {
   sessionId?: unknown;
   callId?: unknown;
   notDrawn?: unknown;
+  drawn?: unknown;
   declined?: unknown;
   summary?: unknown;
   data?: unknown;
@@ -44,6 +46,7 @@ export interface PageAnswersOptions {
 export interface RenderPageContext extends ActionContext {
   sessionId?: string | null;
   callId?: string | null;
+  onAccepted?: (() => void) | undefined;
 }
 export interface RenderPageDependencies {
   isEnabled: () => Promise<boolean>;
@@ -59,6 +62,8 @@ export const RENDER_PAGE_MAX_HTML_LENGTH = 200_000;
 export const RENDER_PAGE_MAX_TITLE_LENGTH = 120;
 const RENDER_PAGE_MAX_SUMMARY_LENGTH = 500;
 const RENDER_PAGE_MAX_ANSWER_DATA_LENGTH = 16_000;
+const RENDER_PAGE_DRAW_ACK_TIMEOUT_MS = 3_000;
+type DrawAck = { result: 'drawn' } | { result: 'not-drawn'; errors: string[] } | { result: 'unconfirmed' };
 
 const LOCAL_IMAGE_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])(?:(?!\1)[^<>\n])*?\.(?:png|jpe?g|gif|webp))\1|url\(\s*((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>()\s]*?\.(?:png|jpe?g|gif|webp))\s*\)/gi;
 export const RENDER_PAGE_IMAGE_BUDGET_BYTES = 25 * 1024 * 1024;
@@ -158,6 +163,8 @@ export const RENDER_PAGE_CONNECTION_LOST_NOTE = "The connection to OpenChamber w
 
 const UI_NOT_DRAWN_NOTE = "The chat could not draw this ui, so the user saw its source instead of fields. Fix the program from the errors below and call again.";
 
+const DRAW_UNCONFIRMED_NOTE = "Accepted, and the page stays in the chat, but no open chat confirmed that it could draw it: the user may not have this session open right now. Don't send the page again just for this, and don't assume the user has seen it.";
+
 const PAGE_SCRIPT_FAILED_NOTE = "The page's script threw before the page showed anything to answer with, so the user saw an empty page. Fix the script from the errors below and call again.";
 
 const DECLINED_NOTE = "The user declined to answer on the page. Don't choose for them and don't ask the same question again. Stop here: say in one short line that you left it, and wait for their next message.";
@@ -170,8 +177,6 @@ export const isAgentPrompt = (metadata: AgentPromptInput['metadata']) => {
   const record = fields(metadata);
   return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
 };
-
-const SHARED_NOTE = "Shown to the user in the chat with a card per recipient, where the user copies each link and PIN and sends them; you never get them. Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
 
 const SHARED_REMOTE_IMAGES_NOTE = "The page names https images: they show here but not on the shared page, which loads only data: and the local images the chat inlines.";
 
@@ -209,6 +214,7 @@ export const readPageAnswer = (input: PageAnswerInput = {}): ReadPageAnswerResul
 
 export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOptions = {}) => {
   const waiting = new Map<string, (answer: PageAnswer) => void>();
+  const ackWaiting = new Map<string, (ack: DrawAck) => void>();
 
   const announce = (change: PageWaitChange) => {
     try {
@@ -242,10 +248,41 @@ export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOption
     announce({ type: 'waiting', sessionId, callId, title, directory: directory || null });
   });
 
+  const waitForDrawAck = ({ sessionId, callId, signal, onAccepted }: { sessionId: string; callId: string; signal?: AbortSignal | undefined; onAccepted?: (() => void) | undefined }) => new Promise<DrawAck>((resolve) => {
+    const key = pageKey(sessionId, callId);
+    if (signal?.aborted || ackWaiting.has(key)) {
+      resolve({ result: 'unconfirmed' });
+      return;
+    }
+    const giveUp = () => settle({ result: 'unconfirmed' });
+    const timer = setTimeout(giveUp, RENDER_PAGE_DRAW_ACK_TIMEOUT_MS);
+    timer.unref();
+    const settle = (ack: DrawAck) => {
+      ackWaiting.delete(key);
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', giveUp);
+      resolve(ack);
+    };
+    ackWaiting.set(key, settle);
+    signal?.addEventListener('abort', giveUp, { once: true });
+    onAccepted?.();
+  });
+
   const answer = (input: PageAnswerInput = {}) => {
+    if (input.drawn === true) {
+      const settleAck = ackWaiting.get(pageKey(asNonEmptyString(input.sessionId) ?? '', asNonEmptyString(input.callId) ?? ''));
+      settleAck?.({ result: 'drawn' });
+      return { drawn: settleAck !== undefined };
+    }
     const { sessionId, callId, answer: given } = readPageAnswer(input);
-    const resolve = waiting.get(pageKey(sessionId, callId));
+    const key = pageKey(sessionId, callId);
+    const resolve = waiting.get(key);
     if (!resolve) {
+      const resolveAck = ackWaiting.get(key);
+      if (resolveAck && given.reason === 'ui-not-drawn') {
+        resolveAck({ result: 'not-drawn', errors: given.errors });
+        return { answered: false };
+      }
       throw new OpenChamberControlError('This page is no longer waiting for an answer', 404);
     }
     resolve(given);
@@ -258,12 +295,18 @@ export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOption
       waiting.delete(key);
       announce({ type: 'settled', sessionId, callId: key.slice(pageKey(sessionId, '').length) });
     }
+    for (const key of ackWaiting.keys()) {
+      if (!key.startsWith(pageKey(sessionId, ''))) continue;
+      ackWaiting.get(key)?.({ result: 'unconfirmed' });
+    }
   };
 
-  return { wait, answer, release };
+  const isWaiting = (sessionId: string, callId: string) => waiting.has(pageKey(sessionId, callId));
+
+  return { wait, answer, release, waitForDrawAck, isWaiting };
 };
 
-const OPERATOR_CHILD_REFUSAL = 'Nobody answers pages in this session: the user does not interact with it, and your final answer goes to the agent that started it. Show the page without awaitAnswer or answerLater, and write your question in plain text in your answer';
+const OPERATOR_CHILD_REFUSAL = 'The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message.';
 
 const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['readSession']>, sessionId: string) => {
   try {
@@ -273,7 +316,7 @@ const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['
   }
 };
 
-export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null }: RenderPageDependencies) => async (input: ControlInput, { sessionId, callId, directory, signal }: RenderPageContext = {}) => {
+export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null }: RenderPageDependencies) => async (input: ControlInput, { sessionId, callId, directory, signal, onAccepted }: RenderPageContext = {}) => {
   if (!await isEnabled()) {
     throw new OpenChamberControlError('The render tool is turned off in OpenChamber settings', 403);
   }
@@ -281,6 +324,10 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     throw new OpenChamberControlError(OPERATOR_CHILD_REFUSAL, 403);
   }
   const shareRequested = input.share !== undefined && input.share !== null;
+  if (!shareRequested && input.recipients !== undefined) {
+    if (sharePages?.isAvailable() !== true) throw new OpenChamberControlError('Sharing pages is not available in enterprise mode without a relay the policy allows. Nothing was shown or sent', 403, { code: 'enterprise_mode' });
+    throw new OpenChamberControlError('recipients belongs inside share: { "share": { "recipients": [...] } }. Nothing was shown or sent', 400);
+  }
   const sharing = shareRequested ? sharePages : null;
   if (shareRequested) {
     if (!sharing) throw new OpenChamberControlError('Sharing pages is not available on this server', 503);
@@ -296,6 +343,13 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   }
   const html = isText(input.html) ? input.html : '';
   const ui = isText(input.ui) ? input.ui : '';
+  const share = sharing ? sharing.parseRequest(input.share) : null;
+  if (sharing && share && (share.message !== null || share.plan !== null)) {
+    if (html.trim() || ui.trim()) throw new OpenChamberControlError('share.message and share.plan replace ui and html: send one of them', 400);
+    const title = (isText(input.title) ? input.title.trim() : '') || (share.plan ? 'Plan' : 'Message');
+    if (title.length > RENDER_PAGE_MAX_TITLE_LENGTH) throw new OpenChamberControlError(`title is ${title.length} characters; the limit is ${RENDER_PAGE_MAX_TITLE_LENGTH}`, 400);
+    return renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+  }
   if (html.trim() && ui.trim()) {
     throw new OpenChamberControlError('Send html or ui, not both', 400);
   }
@@ -316,11 +370,9 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   const withHidden = <Result>(result: Result, note: string) => (hidden
     ? { ...result, note: `${note} ${hidden.note}`, images: hidden.images }
     : { ...result, note });
-  if (sharing) {
-    const share = sharing.parseRequest(input.share);
-    const shared = await sharing.createGroup({ sessionId, callId, title, share });
-    const note = REMOTE_IMAGE_RE.test(html) ? `${SHARED_NOTE} ${SHARED_REMOTE_IMAGES_NOTE}` : SHARED_NOTE;
-    return withHidden({ title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() } }, note);
+  if (sharing && share) {
+    const { note, ...result } = renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+    return withHidden(result, REMOTE_IMAGE_RE.test(html) ? `${note}\n${SHARED_REMOTE_IMAGES_NOTE}` : note);
   }
   if (input.answerLater === true) {
     if (input.awaitAnswer === true) {
@@ -336,6 +388,13 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     return withHidden({ shown: true, title, answerLater: true }, LATER_NOTE);
   }
   if (input.awaitAnswer !== true) {
+    if (field === 'ui') {
+      const ack = sessionId && callId ? await pageAnswers.waitForDrawAck({ sessionId, callId, signal, onAccepted }) : { result: 'unconfirmed' as const };
+      if (ack.result === 'not-drawn') {
+        return { title, answer: { answered: false, reason: 'ui-not-drawn' }, note: [UI_NOT_DRAWN_NOTE, ...ack.errors].join('\n') };
+      }
+      if (ack.result === 'unconfirmed') return { drawn: 'unconfirmed', title, note: DRAW_UNCONFIRMED_NOTE };
+    }
     return withHidden({ shown: true, title }, SHOWN_NOTE);
   }
   if (!sessionId || !callId) {

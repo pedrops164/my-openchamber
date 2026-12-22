@@ -1,9 +1,9 @@
 
 import { create } from "zustand"
 import type { AttachIssueRequest } from '@openchamber/sdk'
-import type { ContextPartMetadata } from '@/lib/messages/contextParts'
 import type { AttachedFile } from "@/stores/types/sessionTypes"
-import type { InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore"
+import type { SyntheticContextPart } from "./synthetic-context-part"
+import { isSameComposerAddress, type ComposerAddress } from "./composer-address"
 import {
   fileReferenceNoteText,
   HeicConversionError,
@@ -252,12 +252,7 @@ const isSameVSCodeActiveEditorFile = (a: VSCodeActiveEditorFile | null, b: VSCod
     && a.selection?.text === b.selection?.text
 }
 
-export type SyntheticContextPart = {
-  text: string
-  attachments?: AttachedFile[]
-  synthetic?: boolean
-  metadata?: ContextPartMetadata
-}
+export type { SyntheticContextPart }
 
 type PendingBtwComposerRequest = {
   parentSessionId: string
@@ -272,11 +267,6 @@ export type VSCodeActiveEditorFile = {
   selection: { startLine: number; endLine: number; text: string } | null
 }
 
-export type ComposerAddress = {
-  inline: InlineCommentDraftTarget | null
-  attachments: ChatDraftIdentity | null
-}
-
 export type PendingDraftContent = {
   draftId: number
   files: File[]
@@ -288,6 +278,7 @@ export type PendingDraftContent = {
 export type AddAttachedFileOptions = {
   shared?: boolean
   saveOnSend?: "reference" | "copy"
+  signal?: AbortSignal
 }
 
 export type PendingInputMode = "replace" | "append" | "append-inline" | "slash-command"
@@ -312,6 +303,7 @@ export type InputState = {
   pendingDraftContent: PendingDraftContent | null
   pendingDraftDictation: { draftId: number } | null
   pendingGuestIssue: AttachIssueRequest | null
+  pendingGuestIssueTarget: string | null
   pendingBtwComposerRequest: PendingBtwComposerRequest | null
   attachedFiles: AttachedFile[]
   attachmentDraftKey: string | null
@@ -333,12 +325,12 @@ export type InputState = {
   consumePendingDraftContent: (draftId: number | null) => Omit<PendingDraftContent, "draftId"> | null
   requestDraftDictation: (draftId: number) => void
   consumePendingDraftDictation: (draftId: number) => boolean
-  setPendingGuestIssue: (issue: AttachIssueRequest | null) => void
-  consumePendingGuestIssue: () => AttachIssueRequest | null
+  setPendingGuestIssue: (issue: AttachIssueRequest | null, target?: string | null) => void
+  consumePendingGuestIssue: (target?: string | null) => AttachIssueRequest | null
   requestBtwComposer: (request: PendingBtwComposerRequest) => void
   consumePendingBtwComposerRequest: (parentSessionId: string | null) => PendingBtwComposerRequest | null
   setPendingSyntheticParts: (parts: SyntheticContextPart[] | null, target?: string | null) => void
-  consumePendingSyntheticParts: (target?: string | null) => SyntheticContextPart[] | null
+  consumePendingSyntheticParts: (target?: string | null, only?: readonly SyntheticContextPart[]) => SyntheticContextPart[] | null
   getPendingSyntheticParts: (target?: string | null) => SyntheticContextPart[] | null
   addAttachedFile: (
     file: File,
@@ -389,15 +381,14 @@ export const useInputStore = create<InputState>()((set, get) => ({
   pendingDraftContent: null,
   pendingDraftDictation: null,
   pendingGuestIssue: null,
+  pendingGuestIssueTarget: null,
   pendingBtwComposerRequest: null,
   attachedFiles: [],
   attachmentDraftKey: null,
   attachmentDrafts: new Map(),
   composerAddress: null,
   setComposerAddress: (address) => {
-    const current = get().composerAddress
-    if (current === address) return
-    if (current && address && current.inline === address.inline && current.attachments === address.attachments) return
+    if (isSameComposerAddress(get().composerAddress, address)) return
     set({ composerAddress: address })
   },
   selectAttachmentDraft: (target) => {
@@ -509,13 +500,13 @@ export const useInputStore = create<InputState>()((set, get) => ({
     return true
   },
 
-  setPendingGuestIssue: (issue) => set({ pendingGuestIssue: issue }),
+  setPendingGuestIssue: (issue, target = null) => set({ pendingGuestIssue: issue, pendingGuestIssueTarget: issue === null ? null : target }),
 
-  consumePendingGuestIssue: () => {
-    const { pendingGuestIssue } = get()
-    if (pendingGuestIssue === null) return null
-    set({ pendingGuestIssue: null })
-    return pendingGuestIssue
+  consumePendingGuestIssue: (target = null) => {
+    const { pendingGuestIssue: issue, pendingGuestIssueTarget } = get()
+    if (issue === null || pendingGuestIssueTarget !== target) return null
+    set({ pendingGuestIssue: null, pendingGuestIssueTarget: null })
+    return issue
   },
 
   requestBtwComposer: (request) => set({ pendingBtwComposerRequest: request }),
@@ -538,10 +529,11 @@ export const useInputStore = create<InputState>()((set, get) => ({
     set({ pinnedSyntheticParts: pinned })
   },
 
-  consumePendingSyntheticParts: (target = null) => {
+  consumePendingSyntheticParts: (target = null, only) => {
     const parts = get().getPendingSyntheticParts(target)
-    if (parts !== null) get().setPendingSyntheticParts(null, target)
-    return parts
+    const left = only ? parts?.filter((part) => !only.includes(part)) ?? [] : []
+    if (parts !== null) get().setPendingSyntheticParts(left.length > 0 ? left : null, target)
+    return only ? parts?.filter((part) => only.includes(part)) ?? null : parts
   },
 
   getPendingSyntheticParts: (target = null) => (
@@ -550,7 +542,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
 
   addAttachedFile: async (file, target, onAttached, options) => {
     const generation = attachmentReadGeneration
-    const isStale = () => !(options?.shared && target) && generation !== attachmentReadGeneration
+    const isStale = () => options?.signal?.aborted === true || (!(options?.shared && target) && generation !== attachmentReadGeneration)
     const referencePath = INTAKE_REDACTED_FILENAME.test(file.name) ? null : pathForDroppedFile(file)
     const land = (files: AttachedFile[]): boolean => {
       set((state) => appendAttachedFiles(state, files, target))
@@ -597,9 +589,9 @@ export const useInputStore = create<InputState>()((set, get) => ({
       }
       if (isStale()) return false
       if (!attachedFiles) {
-        if (referencePath) return attachReference(referencePath)
+        if (referencePath && !/^(audio|video)\//i.test(file.type)) return attachReference(referencePath)
         if (INTAKE_REDACTED_FILENAME.test(file.name) || isDocumentAttachmentFilename(file.name)) return false
-        attachedFiles = [await prepareBinaryAttachment(file)]
+        attachedFiles = [referencePath ? { ...await prepareBinaryAttachment(file), agentPath: referencePath } : await prepareBinaryAttachment(file)]
         if (isStale()) return false
       }
 
@@ -730,25 +722,26 @@ export const useInputStore = create<InputState>()((set, get) => ({
     set({ activeEditorFile: file })
   },
 
-  addRestoredAttachment: ({ url, mimeType, filename, draftAttachmentId }, target) => {
-    const id = `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const basename = attachmentBasename(filename)
-    const dataUrl = withRestoredPathNoteMarker(url)
-    const attached: AttachedFile = {
-      id,
-      file: new File([], basename, { type: mimeType }),
-      dataUrl,
-      mimeType,
-      filename: basename,
-      agentPath: basename !== filename ? filename : undefined,
-      size: getDataUrlByteSize(url),
-      source: "local",
-      serverPath: url,
-      draftAttachmentId,
-    }
-    set((state) => appendAttachedFiles(state, [attached], target))
+  addRestoredAttachment: (file, target) => {
+    set((state) => appendAttachedFiles(state, [restoredAttachedFile(file)], target))
   },
 }))
+
+export function restoredAttachedFile({ url, mimeType, filename, draftAttachmentId }: RestoredAttachment): AttachedFile {
+  const basename = attachmentBasename(filename)
+  return {
+    id: `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    file: new File([], basename, { type: mimeType }),
+    dataUrl: withRestoredPathNoteMarker(url),
+    mimeType,
+    filename: basename,
+    agentPath: basename !== filename ? filename : undefined,
+    size: getDataUrlByteSize(url),
+    source: "local",
+    serverPath: url,
+    draftAttachmentId,
+  }
+}
 
 const NO_ATTACHMENTS: AttachedFile[] = []
 const restoredWindowDrafts = new Set<string>()

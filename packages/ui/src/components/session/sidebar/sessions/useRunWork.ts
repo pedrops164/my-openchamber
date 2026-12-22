@@ -1,13 +1,16 @@
 import React from 'react';
 import { toast } from '@/components/ui';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useI18n } from '@/lib/i18n';
 import { archiveRun, renameRun } from '@/lib/multirun/runActions';
 import type { MultiRunSummary } from '@/lib/multirun/runs';
 import type { Session } from '@/lib/opencode/model';
 import { leaveFinishedSessions } from '@/lib/sessionTabs';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -28,6 +31,7 @@ const collectRunWorkSessions = (laneNodes: readonly SessionNode[]): Session[] =>
 
 export function useRunWork(run: MultiRunSummary, laneNodes: readonly SessionNode[], onNavigate: () => void) {
   const { t } = useI18n();
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const overviewKey = useUIStore((state) => state.runOverviewKey);
   const showsMember = useSessionUIStore((state) => state.currentSessionId !== null && run.memberIds.includes(state.currentSessionId));
   const chatCovered = useUIStore(isChatCoveredByPage);
@@ -39,6 +43,12 @@ export function useRunWork(run: MultiRunSummary, laneNodes: readonly SessionNode
   const [busy, setBusy] = React.useState(false);
 
   const openOverview = (): void => {
+    const sessionId = run.fusions[0]?.sessionId ?? run.memberIds[0];
+    if (sessionId && vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+      const title = useGlobalSessionsStore.getState().entityById.get(sessionId)?.title;
+      void vscodeApi.executeCommand('openchamber.openSessionInEditor', sessionId, title, { runKey: run.key });
+      return;
+    }
     useUIStore.getState().setRunOverviewKey(run.key);
     onNavigate();
   };
@@ -48,9 +58,16 @@ export function useRunWork(run: MultiRunSummary, laneNodes: readonly SessionNode
       openOverview();
       return;
     }
-    useUIStore.getState().closeMainSurfaces();
-    useSessionUIStore.getState().setCurrentSession(fusionId, useGlobalSessionsStore.getState().entityById.get(fusionId)?.directory ?? null);
-    onNavigate();
+    if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+      const title = useGlobalSessionsStore.getState().entityById.get(fusionId)?.title;
+      void vscodeApi.executeCommand('openchamber.openSessionInEditor', fusionId, title);
+      return;
+    }
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      useSessionUIStore.getState().setCurrentSession(fusionId, useGlobalSessionsStore.getState().entityById.get(fusionId)?.directory ?? null);
+      onNavigate();
+    });
   };
   const toggleWork = async (): Promise<void> => {
     if (busy) return;

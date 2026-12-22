@@ -1,22 +1,24 @@
 import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, keepServerOwnedState, normalizeState } from './scheduled-task-state.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
-import { DateTime, IANAZone } from '../shared/luxon.js';
-import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
 import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/object-guards.js';
 import type { promises as fsPromises } from 'node:fs';
-import type { FileHandle } from 'node:fs/promises';
 import type { PlatformPath } from 'node:path';
 import type { JsonObject, JsonValue } from '../magic-prompts/runtime.js';
 import type { StorageSwitch } from '../project-context/contracts.js';
 import { isLoopCheckApproved, type DiscoveredLoop, type LoopDefinition } from '../scheduled-tasks/loops.js';
-import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
+import type { ScheduledTask, ScheduledTaskConfig, ScheduledTaskInput, ScheduledTaskState, ScheduledTaskWriteOptions, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
 import { resolvePlansDirectory } from './plans-directory.js';
+import { createProjectFileLocks } from './file-lock.js';
+import { createPersonalSetupStorage } from './personal-setup-storage.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { MAX_TASK_NAME_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
 import { normalizeExecution } from './scheduled-task-execution.js';
+import { normalizeSchedule } from './scheduled-task-schedule.js';
+import { adoptLoopDefinition, holdUnapprovedLoops, loopAdoptionGuard } from './loop-task-adoption.js';
+import { createScheduledTaskSync } from './scheduled-task-sync.js';
 import {
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
@@ -35,7 +37,6 @@ import {
 } from './project-setup.js';
 
 const PROJECT_CONFIG_VERSION = 1;
-const MAX_CRON_LENGTH = 200;
 const worktreeCleanupSchema = z.object({
   projectID: z.string().regex(/^[a-zA-Z0-9._:-]+$/),
   projectDirectory: z.string().min(1),
@@ -55,6 +56,7 @@ export interface ProjectConfigDependencies {
   projectsDirPath: string;
   createTaskID?: () => string;
   switchNotesTodosStorage?: (projectID: string, change: StorageSwitch) => Promise<void>;
+  storageIdOf?: (projectID: string) => string;
 }
 
 interface NormalizeTaskOptions {
@@ -72,22 +74,18 @@ interface StoredProjectTasks {
 interface StoredTaskSelection {
   replacedIDs?: Set<string>;
   stateUpdatedID?: string | null;
+  consumedOnce?: boolean;
 }
 
-type TaskScheduleSource = { times?: unknown; time?: unknown; timezone?: unknown };
 type CleanupDecision = ScheduledWorktreeCleanup | null | undefined;
 type ResolvedLoop = DiscoveredLoop & { definition: LoopDefinition };
 type StoredTasks = { version: number; scheduledTasks: (ScheduledTask | JsonValue | { state: ScheduledTaskState })[] };
 type CleanupInput = Omit<ScheduledWorktreeCleanup, 'projectID'>;
 type SharedEntryMutation = (stored: JsonValue | undefined) => JsonValue | undefined;
 
-const hasScheduleFields = (value: unknown): value is TaskScheduleSource & { kind?: unknown; weekdays?: unknown; date?: unknown; cron?: unknown } =>
-  Boolean(value) && typeof value === 'object';
 const hasTaskFields = (value: unknown): value is ScheduledTaskInput => Boolean(value) && typeof value === 'object';
 const hasObjectErrorFields = (value: unknown): value is { code?: unknown } => Boolean(value) && typeof value === 'object';
 const hasReadableErrorFields = (value: unknown): value is { code?: unknown; message?: unknown } => value !== null && value !== undefined;
-const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const isInputArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value);
 const isJsonObject = (value: JsonValue | undefined): value is JsonObject => isRecord(value);
 const isTaskFactory = (value: ProjectConfigDependencies['createTaskID']): value is () => string => typeof value === 'function';
@@ -97,173 +95,7 @@ const hasRandomUUID = (value: Crypto | undefined): value is Crypto =>
 const hasLoopDefinition = (loop: DiscoveredLoop): loop is ResolvedLoop =>
   Boolean(loop.definition) && typeof loop.definition === 'object';
 const cleanupSessionIDOf = (value: JsonValue) => isJsonObject(value) ? value.sessionID : undefined;
-
-const normalizeTimeValue = (time: string | null) => {
-  if (!time) {
-    return null;
-  }
-  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(time)) {
-    return null;
-  }
-  return time;
-};
-
-const normalizeDateValue = (date: string | null) => {
-  if (!date) {
-    return null;
-  }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return null;
-  }
-  const parsed = DateTime.fromISO(date, { zone: 'UTC' });
-  if (!parsed.isValid || parsed.toFormat('yyyy-LL-dd') !== date) {
-    return null;
-  }
-  return date;
-};
-
-const normalizeWeekdays = (value: unknown[]) => {
-  const unique = new Set<number>();
-  for (const entry of value) {
-    if (!isInteger(entry)) {
-      return null;
-    }
-    if (entry < 0 || entry > 6) {
-      return null;
-    }
-    unique.add(entry);
-  }
-
-  if (unique.size === 0) {
-    return null;
-  }
-
-  return Array.from(unique).sort((a, b) => a - b);
-};
-
-const resolveScheduleTimes = (value: TaskScheduleSource, existingSchedule: TaskScheduleSource | undefined) => {
-  const times = [];
-
-  if (isInputArray(value?.times)) {
-    for (const item of value.times) {
-      const normalized = normalizeTimeValue(asNonEmptyString(item));
-      if (!normalized) {
-        throw new Error('schedule.times is invalid: every entry must be HH:mm');
-      }
-      times.push(normalized);
-    }
-  }
-
-  const legacySingleTime = normalizeTimeValue(asNonEmptyString(value?.time));
-  if (legacySingleTime) {
-    times.push(legacySingleTime);
-  }
-
-  if (times.length === 0 && isInputArray(existingSchedule?.times)) {
-    for (const item of existingSchedule.times) {
-      const normalized = normalizeTimeValue(asNonEmptyString(item));
-      if (normalized) {
-        times.push(normalized);
-      }
-    }
-  }
-
-  const uniqueSorted = Array.from(new Set(times)).sort((a, b) => a.localeCompare(b));
-  if (uniqueSorted.length === 0) {
-    return null;
-  }
-  return uniqueSorted;
-};
-
-const resolveDefaultTimezone = () => {
-  const resolved = DateTime.local().zoneName;
-  if (resolved && IANAZone.isValidZone(resolved)) {
-    return resolved;
-  }
-  return 'UTC';
-};
-
-const normalizeTimezone = (timezone: string | null, fallback: string) => {
-  if (!timezone) {
-    return fallback;
-  }
-  return IANAZone.isValidZone(timezone) ? timezone : null;
-};
-
-const validateCronExpression = (expression: string, timezone: string) => {
-  try {
-    const iterator = CronExpressionParser.parse(expression, {
-      tz: timezone,
-      currentDate: new Date(),
-    });
-    iterator.next();
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const normalizeSchedule = (value: ScheduledTaskInput['schedule'], existingSchedule: ScheduledTaskSchedule | undefined): ScheduledTaskSchedule => {
-  if (!hasScheduleFields(value)) {
-    throw new Error('schedule is required');
-  }
-
-  const kind = asNonEmptyString(value.kind);
-  if (kind !== 'daily' && kind !== 'weekly' && kind !== 'once' && kind !== 'cron') {
-    throw new Error('schedule.kind is invalid: use daily, weekly, once, or cron');
-  }
-
-  const fallbackTimezone = existingSchedule?.timezone || resolveDefaultTimezone();
-  const timezone = normalizeTimezone(asNonEmptyString(value.timezone), fallbackTimezone);
-  if (!timezone) {
-    throw new Error('schedule.timezone is invalid: use an IANA timezone name');
-  }
-
-  if (kind === 'daily') {
-    const times = resolveScheduleTimes(value, existingSchedule);
-    if (!times) {
-      throw new Error('schedule.times is invalid: a daily schedule needs at least one HH:mm value');
-    }
-    return { kind, times, timezone };
-  }
-
-  if (kind === 'weekly') {
-    const times = resolveScheduleTimes(value, existingSchedule);
-    if (!times) {
-      throw new Error('schedule.times is invalid: a weekly schedule needs at least one HH:mm value');
-    }
-    const weekdays = isInputArray(value.weekdays) ? normalizeWeekdays(value.weekdays) : null;
-    if (!weekdays) {
-      throw new Error('schedule.weekdays is invalid: a weekly schedule needs values from 0 to 6');
-    }
-    return { kind, times, weekdays, timezone };
-  }
-
-  if (kind === 'once') {
-    const date = normalizeDateValue(asNonEmptyString(value.date));
-    if (!date) {
-      throw new Error('schedule.date is invalid: a once schedule needs YYYY-MM-DD');
-    }
-
-    const time = normalizeTimeValue(asNonEmptyString(value.time));
-    if (!time) {
-      throw new Error('schedule.time is invalid: a once schedule needs HH:mm');
-    }
-
-    return { kind, date, time, timezone };
-  }
-
-  const cron = clampLength(asNonEmptyString(value.cron) || '', MAX_CRON_LENGTH);
-  if (!cron) {
-    throw new Error('schedule.cron is required for cron schedule');
-  }
-
-  if (!validateCronExpression(cron, timezone)) {
-    throw new Error('schedule.cron is invalid');
-  }
-
-  return { kind, cron, timezone };
-};
+const loopGroup = (loop: ResolvedLoop) => loop.accountImportId ?? `name:${loop.definition.name}`;
 
 const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options: NormalizeTaskOptions): ScheduledTask => {
   const {
@@ -349,6 +181,9 @@ const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options:
   if (baseBranchRaw) storedTask.baseBranch = baseBranchRaw;
   if (cleanupWorktree === false) storedTask.cleanupWorktree = false;
   if (targetSessionId) storedTask.targetSessionId = targetSessionId;
+  if ('runsOn' in value && isString(value.runsOn)) storedTask.runsOn = value.runsOn;
+  if ('syncEnabled' in value && isBoolean(value.syncEnabled)) storedTask.syncEnabled = value.syncEnabled;
+  if ('takenOver' in value && value.takenOver === true) storedTask.takenOver = true;
   return storedTask;
 };
 
@@ -360,12 +195,11 @@ const readLoopApprovals = (raw: JsonObject) => (
 
 export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   const {
-    fsPromises,
-    path,
-    projectsDirPath,
-    createTaskID,
-    switchNotesTodosStorage,
+    fsPromises, path, projectsDirPath, createTaskID, switchNotesTodosStorage,
+    storageIdOf = (projectID: string) => projectID,
   } = deps;
+
+  const { withFileWriteLock } = createProjectFileLocks({ fsPromises, path });
 
   const taskIDFactory = isTaskFactory(createTaskID)
     ? createTaskID
@@ -376,10 +210,6 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       return `task_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     });
 
-  const writeLocks = new Map<string, Promise<void>>();
-  const PROJECT_FILE_LOCK_WAIT_MS = 10_000;
-  const PROJECT_FILE_LOCK_STALE_MS = 60_000;
-  const PROJECT_FILE_LOCK_RETRY_MS = 20;
 
   const sanitizeProjectID = (projectID: string | undefined) => {
     const value = asNonEmptyString(projectID);
@@ -411,100 +241,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     return path.join(projectsDirPath, `${safeProjectID}.json`);
   };
 
-  const isProcessAlive = (pid: number) => {
-    if (!Number.isInteger(pid) || pid <= 0) {
-      return false;
-    }
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return hasReadableErrorFields(error) && error.code === 'EPERM';
-    }
-  };
-
-  const acquireProjectFileLock = async (projectID: string | undefined) => {
-    const configPath = resolveProjectConfigPath(projectID);
-    const lockPath = `${configPath}.lock`;
-    const startedAt = Date.now();
-
-    await fsPromises.mkdir(path.dirname(configPath), { recursive: true });
-
-    while (Date.now() - startedAt < PROJECT_FILE_LOCK_WAIT_MS) {
-      let handle: FileHandle | undefined;
-      try {
-        const opened = await fsPromises.open(lockPath, 'wx');
-        handle = opened;
-        const lockPayload = {
-          pid: process.pid,
-          at: Date.now(),
-        };
-        await handle.writeFile(JSON.stringify(lockPayload));
-        return {
-          release: async () => {
-            try {
-              await opened.close();
-            } catch {
-              void 0;
-            }
-            try {
-              const raw = await fsPromises.readFile(lockPath, 'utf8');
-              const parsed: JsonValue = JSON.parse(raw);
-              if (Number(isJsonObject(parsed) ? parsed.pid : undefined) !== process.pid) {
-                return;
-              }
-              await fsPromises.unlink(lockPath);
-            } catch {
-              return;
-            }
-          },
-        };
-      } catch (error) {
-        if (handle) {
-          try {
-            await handle.close();
-          } catch {
-            void 0;
-          }
-        }
-        if (!hasReadableErrorFields(error) || error.code !== 'EEXIST') {
-          throw error;
-        }
-
-        try {
-          const raw = await fsPromises.readFile(lockPath, 'utf8');
-          const parsed: JsonValue = JSON.parse(raw);
-          const lockPid = Number(isJsonObject(parsed) ? parsed.pid : undefined);
-          const lockAt = Number(isJsonObject(parsed) ? parsed.at : undefined);
-          const staleByPid = Number.isInteger(lockPid) && lockPid > 0 && !isProcessAlive(lockPid);
-          const staleByAge = Number.isFinite(lockAt) && (Date.now() - lockAt) > PROJECT_FILE_LOCK_STALE_MS;
-          if (staleByPid || staleByAge || !Number.isInteger(lockPid)) {
-            await fsPromises.unlink(lockPath).catch(() => {});
-            continue;
-          }
-        } catch {
-          try {
-            const stat = await fsPromises.stat(lockPath);
-            const mtimeMs = Number(stat?.mtimeMs);
-            if (Number.isFinite(mtimeMs) && (Date.now() - mtimeMs) > PROJECT_FILE_LOCK_STALE_MS) {
-              await fsPromises.unlink(lockPath).catch(() => {});
-              continue;
-            }
-          } catch {
-            void 0;
-          }
-        }
-
-        await new Promise((resolve) => {
-          setTimeout(resolve, PROJECT_FILE_LOCK_RETRY_MS);
-        });
-      }
-    }
-
-    throw new Error(`timeout acquiring project config lock for ${projectID}`);
-  };
-
-  const readJsonDocumentIfPresent = async (filePath: string, missingCodes: string[]) => {
+  const readJsonDocumentIfPresent = async (filePath: string, missingCodes: string[], strict = false) => {
     let raw;
     try {
       raw = await fsPromises.readFile(filePath, 'utf8');
@@ -514,25 +251,29 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       throw error;
     }
     const parsed: JsonValue = JSON.parse(raw);
-    return isJsonObject(parsed) ? parsed : {};
+    if (isJsonObject(parsed)) return parsed;
+    if (strict) throw new Error('Stored project configuration is malformed');
+    return {};
   };
 
-  const readRawProjectConfigFromDisk = async (projectID: string | undefined) => {
-    const current = await readJsonDocumentIfPresent(resolveProjectConfigPath(projectID), ['ENOENT']);
+  const readRawProjectConfigFromDisk = async (projectID: string | undefined, strict = false) => {
+    const current = await readJsonDocumentIfPresent(resolveProjectConfigPath(projectID), ['ENOENT'], strict);
     if (current) return current;
     const legacyPath = resolveLegacyProjectConfigPath(projectID);
-    const legacy = legacyPath ? await readJsonDocumentIfPresent(legacyPath, ['ENOENT', 'ENAMETOOLONG']) : null;
+    const legacy = legacyPath ? await readJsonDocumentIfPresent(legacyPath, ['ENOENT', 'ENAMETOOLONG'], strict) : null;
     return legacy ?? {};
   };
 
-  const readProjectConfigFromDisk = async (projectID: string) => {
-    const parsed = await readRawProjectConfigFromDisk(projectID);
+  const readProjectConfigFromDisk = async (projectID: string, strict = false) => {
+    const parsed = await readRawProjectConfigFromDisk(projectID, strict);
+    if (strict && parsed.scheduledTasks !== undefined && !isJsonArray(parsed.scheduledTasks)) throw new Error('Stored scheduled tasks are malformed');
     const tasksRaw = isJsonArray(parsed.scheduledTasks) ? parsed.scheduledTasks : [];
     const now = Date.now();
     const scheduledTasks: ScheduledTask[] = [];
     const rawTasksByID = new Map<string, JsonValue>();
     for (const task of tasksRaw) {
       try {
+        if (strict && (!hasTaskFields(task) || !asNonEmptyString(task.id))) throw new Error('Stored scheduled task has no id');
         const normalized = normalizeTaskForStorage(task, {
           now,
           createId: taskIDFactory,
@@ -542,8 +283,8 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         });
         scheduledTasks.push(normalized);
         rawTasksByID.set(normalized.id, task);
-      } catch {
-        continue;
+      } catch (error) {
+        if (strict) throw error;
       }
     }
     return {
@@ -553,21 +294,20 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     };
   };
 
-  const toStoredTasks = (config: StoredProjectTasks, tasks: ScheduledTask[], { replacedIDs = new Set(), stateUpdatedID = null }: StoredTaskSelection = {}) => (
+  const toStoredTasks = (config: StoredProjectTasks, tasks: ScheduledTask[], { replacedIDs = new Set(), stateUpdatedID = null, consumedOnce = false }: StoredTaskSelection = {}) => (
     tasks.map((task) => {
       if (replacedIDs.has(task.id)) return task;
       const stored = config.rawTasksByID.get(task.id);
       if (!isJsonObject(stored) && !isJsonArray(stored)) return task;
-      return task.id === stateUpdatedID ? { ...stored, state: task.state } : stored;
+      if (task.id !== stateUpdatedID) return stored;
+      if (consumedOnce) return { ...stored, enabled: false, runsOn: task.runsOn, syncEnabled: task.syncEnabled, takenOver: task.takenOver, state: task.state };
+      return { ...stored, state: task.state };
     })
   );
 
-  const writeRawProjectConfigToDisk = async (projectID: string | undefined, document: SharedProjectDocument) => {
-    const filePath = resolveProjectConfigPath(projectID);
-    const parentDirectory = path.dirname(filePath);
+  const writeJsonDocumentAtomic = async (filePath: string, document: SharedProjectDocument) => {
     const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-    await fsPromises.mkdir(parentDirectory, { recursive: true });
+    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
     try {
       await fsPromises.writeFile(temporaryPath, JSON.stringify(document, null, 2), 'utf8');
       await fsPromises.rename(temporaryPath, filePath);
@@ -575,6 +315,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
       throw error;
     }
+  };
+
+  const writeRawProjectConfigToDisk = async (projectID: string | undefined, document: SharedProjectDocument) => {
+    await writeJsonDocumentAtomic(resolveProjectConfigPath(projectID), document);
     const legacyPath = resolveLegacyProjectConfigPath(projectID);
     if (legacyPath) {
       await fsPromises.rm(legacyPath, { force: true }).catch(() => {});
@@ -590,31 +334,22 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
-  const withProjectWriteLock = async <Result>(projectID: string | undefined, mutate: () => Promise<Result>) => {
-    const key = sanitizeProjectID(projectID);
-    const previous = writeLocks.get(key) || Promise.resolve();
-    let release: (() => void) | undefined;
-    const next = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const chained = previous.finally(() => next);
-    writeLocks.set(key, chained);
+  const withProjectWriteLock = async <Result>(projectID: string | undefined, mutate: () => Promise<Result>) => (
+    withFileWriteLock(sanitizeProjectID(projectID), resolveProjectConfigPath(projectID), mutate)
+  );
 
-    await previous;
-    try {
-      const fileLock = await acquireProjectFileLock(projectID);
-      try {
-        return await mutate();
-      } finally {
-        await fileLock.release();
-      }
-    } finally {
-      release?.();
-      const current = writeLocks.get(key);
-      if (current === chained) {
-        writeLocks.delete(key);
-      }
-    }
+  const {
+    resolveSetupPath, withSetupWriteLock, readSetup, readSetupOfStorage, writeSetupOfStorage, removeSetupFromCheckoutUnlocked, adoptPersonalSetup,
+  } = createPersonalSetupStorage({
+    path, projectsDirPath, storageIdOf, sanitizeProjectID, withFileWriteLock, withProjectWriteLock,
+    readJsonDocumentIfPresent, writeJsonDocumentAtomic,
+    readCheckoutDocument: readRawProjectConfigFromDisk,
+    writeCheckoutDocument: writeRawProjectConfigToDisk,
+  });
+  const readRawSetup = async (projectID: string | undefined) => {
+    const setup: SharedProjectDocument = (await readSetup(projectID)).document;
+    if ((await readRawProjectConfigFromDisk(projectID)).notesTodosInRepository === true) setup.notesTodosInRepository = true;
+    return setup;
   };
 
   const listScheduledTasks = async (projectID: string) => {
@@ -622,7 +357,16 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     return config.scheduledTasks;
   };
 
-  const upsertScheduledTask = async (projectID: string, taskInput: ScheduledTaskInput) => {
+  const taskSync = createScheduledTaskSync({
+    withLock: withProjectWriteLock, read: (project) => readProjectConfigFromDisk(project, true),
+    createId: taskIDFactory,
+    normalize: (input, existingTask) => normalizeTaskForStorage(assertTaskTextWithinLimits(input),
+      { now: Date.now(), createId: taskIDFactory, existingTask, allowCreate: true, refreshUpdatedAt: false }),
+    write: (project, current, tasks, replacedIDs) => writeProjectConfigToDisk(project,
+      { version: PROJECT_CONFIG_VERSION, scheduledTasks: toStoredTasks(current, tasks, { replacedIDs }) }),
+  });
+
+  const upsertScheduledTask = async (projectID: string, taskInput: ScheduledTaskInput, options?: ScheduledTaskWriteOptions) => {
     return withProjectWriteLock(projectID, async () => {
       const now = Date.now();
       const current = await readProjectConfigFromDisk(projectID);
@@ -632,13 +376,15 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         : -1;
       const existingTask = existingIndex >= 0 ? current.scheduledTasks[existingIndex] : null;
 
-      const normalizedTask = normalizeTaskForStorage(assertTaskTextWithinLimits(taskInput), {
+      const normalizedTask = normalizeTaskForStorage(assertTaskTextWithinLimits({ ...taskInput, loopFile: existingTask?.loopFile }), {
         now,
         createId: taskIDFactory,
         existingTask,
         allowCreate: true,
       });
-      keepServerOwnedState(normalizedTask.state, existingTask?.state);
+      await options?.guard?.(existingTask ?? null);
+      normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state);
+      taskSync.assignOwnership(normalizedTask, existingTask, options);
 
       const nextTasks = current.scheduledTasks.slice();
       const created = !existingTask;
@@ -653,6 +399,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         scheduledTasks: toStoredTasks(current, nextTasks, { replacedIDs: new Set([normalizedTask.id]) }),
       };
       await writeProjectConfigToDisk(projectID, nextConfig);
+      if (!normalizedTask.loopFile && !options?.localRunState) taskSync.notifyTasks(options?.origin ? { origin: options.origin } : undefined);
 
       return {
         task: normalizedTask,
@@ -662,14 +409,13 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
-  const deleteScheduledTask = async (projectID: string, taskID: string) => {
+  const deleteScheduledTask = async (projectID: string, taskID: string, options?: ScheduledTaskWriteOptions) => {
     return withProjectWriteLock(projectID, async () => {
       const normalizedTaskID = asNonEmptyString(taskID);
-      if (!normalizedTaskID) {
-        throw new Error('taskId is required');
-      }
+      if (!normalizedTaskID) throw new Error('taskId is required');
 
       const current = await readProjectConfigFromDisk(projectID);
+      await options?.guard?.(current.scheduledTasks.find((task) => task.id === normalizedTaskID) ?? null);
       const nextTasks = current.scheduledTasks.filter((task) => task.id !== normalizedTaskID);
       const deleted = nextTasks.length !== current.scheduledTasks.length;
 
@@ -678,6 +424,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           version: PROJECT_CONFIG_VERSION,
           scheduledTasks: toStoredTasks(current, nextTasks),
         });
+        if (current.scheduledTasks.some((task) => task.id === normalizedTaskID && !task.loopFile)) taskSync.notifyTasks(options?.origin ? { origin: options.origin } : undefined);
       }
 
       return {
@@ -687,50 +434,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
-  const updateScheduledTaskState = async (projectID: string, taskID: string, statePatch: ScheduledTaskStatePatch) => {
-    return withProjectWriteLock(projectID, async () => {
-      const normalizedTaskID = asNonEmptyString(taskID);
-      if (!normalizedTaskID) {
-        throw new Error('taskId is required');
-      }
-
-      const current = await readProjectConfigFromDisk(projectID);
-      const taskIndex = current.scheduledTasks.findIndex((task) => task.id === normalizedTaskID);
-      const currentTask = current.scheduledTasks[taskIndex];
-      if (!currentTask) {
-        return { task: null, tasks: current.scheduledTasks, updated: false };
-      }
-
-      const patchObject = hasStateFields(statePatch) ? statePatch : {};
-      const nextTask: ScheduledTask = {
-        ...currentTask,
-        state: normalizeState(
-          {
-            ...currentTask.state,
-            ...patchObject,
-            updatedAt: Date.now(),
-          },
-          currentTask.state,
-        ),
-      };
-
-      const nextTasks = current.scheduledTasks.slice();
-      nextTasks[taskIndex] = nextTask;
-
-      await writeProjectConfigToDisk(projectID, {
-        version: PROJECT_CONFIG_VERSION,
-        scheduledTasks: toStoredTasks(current, nextTasks, { stateUpdatedID: nextTask.id }),
-      });
-
-      return {
-        task: nextTask,
-        tasks: nextTasks,
-        updated: true,
-      };
-    });
-  };
-
-  const updateScheduledTaskStateIf = async (projectID: string, taskID: string, predicate: (task: ScheduledTask) => boolean, statePatch: ScheduledTaskStatePatch) => {
+  const updateScheduledTaskStateIf: ScheduledTaskConfig['updateScheduledTaskStateIf'] = async (projectID, taskID, predicate, statePatch, options) => {
     return withProjectWriteLock(projectID, async () => {
       const normalizedTaskID = asNonEmptyString(taskID);
       if (!normalizedTaskID) {
@@ -755,25 +459,25 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         };
       }
 
+      const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce(currentTask) === true;
       const patchObject = hasStateFields(statePatch) ? statePatch : {};
+      const state = { ...currentTask.state, ...patchObject, updatedAt: Date.now() };
+      if (consumedOnce) state.nextRunAt = undefined;
       const nextTask: ScheduledTask = {
         ...currentTask,
-        state: normalizeState(
-          {
-            ...currentTask.state,
-            ...patchObject,
-            updatedAt: Date.now(),
-          },
-          currentTask.state,
-        ),
+        state: normalizeState(state, currentTask.state),
       };
+      if (consumedOnce) {
+        nextTask.enabled = false;
+        taskSync.assignOwnership(nextTask, currentTask, { localRunState: true });
+      }
 
       const nextTasks = current.scheduledTasks.slice();
       nextTasks[taskIndex] = nextTask;
 
       await writeProjectConfigToDisk(projectID, {
         version: PROJECT_CONFIG_VERSION,
-        scheduledTasks: toStoredTasks(current, nextTasks, { stateUpdatedID: nextTask.id }),
+        scheduledTasks: toStoredTasks(current, nextTasks, { stateUpdatedID: nextTask.id, consumedOnce }),
       });
 
       return {
@@ -784,6 +488,9 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
+  const updateScheduledTaskState: ScheduledTaskConfig['updateScheduledTaskState'] = (projectID, taskID, patch) =>
+    updateScheduledTaskStateIf(projectID, taskID, () => true, patch);
+
   const reconcileLoopTasks = async (projectID: string, loops: DiscoveredLoop[]) => {
     return withProjectWriteLock(projectID, async () => {
       const now = Date.now();
@@ -791,48 +498,43 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const tasks = current.scheduledTasks;
       const approvals = readLoopApprovals(await readRawProjectConfigFromDisk(projectID));
       const heldBack = new Map<string, NonNullable<ScheduledTask['loopApproval']>>();
-      loops = loops.map((loop) => {
-        if (loop?.scope !== 'project' || loop.definition?.enabled !== true || approvals[loop.filePath] === loop.fingerprint) {
-          return loop;
-        }
-        heldBack.set(loop.filePath, approvals[loop.filePath] ? 'outdated' : 'required');
-        return { ...loop, definition: { ...loop.definition, enabled: false } };
-      });
+      loops = holdUnapprovedLoops(loops, approvals, heldBack);
 
       const activeLoopFilePaths = new Set();
       const pendingLoops = new Map<string, ResolvedLoop>();
       const loopsByPath = new Map<string, ResolvedLoop>();
+      const heldLoopPaths = new Set<string>();
       for (const loop of loops) {
-        if (!loop || !isString(loop.filePath) || !loop.filePath) {
-          continue;
-        }
+        if (!loop || !isString(loop.filePath) || !loop.filePath) continue;
         activeLoopFilePaths.add(loop.filePath);
+        if (loop.held) heldLoopPaths.add(loop.filePath);
         if (hasLoopDefinition(loop)) {
-          pendingLoops.set(loop.definition.name, loop);
+          pendingLoops.set(loopGroup(loop), loop);
           loopsByPath.set(loop.filePath, loop);
         }
       }
 
+      const canAdopt = loopAdoptionGuard(tasks, taskSync.methods.ownsScheduledTask);
       const consumedLoopPaths = new Set();
       const nextTasks = [];
       const replacedIDs = new Set<string>();
       for (const task of tasks) {
-        if (task.loopFile && !activeLoopFilePaths.has(task.loopFile)) {
+        const foreign = taskSync.isForeignLoopBinding(task);
+        if (task.loopFile && (!activeLoopFilePaths.has(task.loopFile) || (foreign && loopsByPath.has(task.loopFile)))) {
+          continue;
+        }
+        if (task.takenOver && !task.loopFile) {
+          nextTasks.push(task);
           continue;
         }
 
         const loop = task.loopFile
           ? loopsByPath.get(task.loopFile) || null
-          : pendingLoops.get(task.name) || null;
-        if (loop) {
+          : pendingLoops.get(`name:${task.name}`);
+        if (loop && canAdopt(task, loop)) {
           try {
             const adopted = normalizeTaskForStorage(
-              {
-                ...task,
-                ...loop.definition,
-                execution: { ...task.execution, ...loop.definition.execution, check: loop.definition.execution.check },
-                loopFile: loop.filePath,
-              },
+              adoptLoopDefinition(task, loop, taskSync.methods.ownsScheduledTask(task)),
               {
                 now,
                 createId: taskIDFactory,
@@ -843,11 +545,9 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
             );
             nextTasks.push(adopted);
             replacedIDs.add(adopted.id);
-            pendingLoops.delete(loop.definition.name);
-            if (task.loopFile) {
-              consumedLoopPaths.add(task.loopFile);
-              loopsByPath.delete(task.loopFile);
-            }
+            pendingLoops.delete(loopGroup(loop));
+            consumedLoopPaths.add(loop.filePath);
+            loopsByPath.delete(loop.filePath);
           } catch (error) {
             console.warn(`[scheduled-tasks] skipped loop ${loop.filePath} for task "${task.name}":`, (hasReadableErrorFields(error) ? error.message : undefined) ?? error);
             nextTasks.push(task);
@@ -855,18 +555,18 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           continue;
         }
 
-        if (task.loopFile && consumedLoopPaths.has(task.loopFile)) {
-          continue;
-        }
-
-        nextTasks.push(task);
+        if (task.loopFile && consumedLoopPaths.has(task.loopFile)) continue;
+        const held = Boolean(task.enabled && task.loopFile && (foreign || heldLoopPaths.has(task.loopFile)));
+        if (held) replacedIDs.add(task.id);
+        nextTasks.push(held ? { ...task, enabled: false } : task);
       }
 
+      const takenIDs = new Set(nextTasks.map((task) => task.id));
       for (const loop of pendingLoops.values()) {
         try {
-          const id = `loop:${loop.scope}:${loop.definition.name}`;
+          const id = loop.accountImportId ?? `loop:${loop.scope}:${loop.definition.name}`;
           const created = normalizeTaskForStorage(
-            { id, ...loop.definition, loopFile: loop.filePath },
+            { id: takenIDs.has(id) ? undefined : id, ...loop.definition, loopFile: loop.filePath },
             {
               now,
               createId: taskIDFactory,
@@ -877,6 +577,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           );
           nextTasks.push(created);
           replacedIDs.add(created.id);
+          takenIDs.add(created.id);
         } catch (error) {
           console.warn(`[scheduled-tasks] skipped loop ${loop.filePath}:`, (hasReadableErrorFields(error) ? error.message : undefined) ?? error);
         }
@@ -1055,30 +756,43 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     return true;
   };
 
-  const readProjectSetup = async (projectID: string | undefined) => mergedProjectSetupOf(projectID, await readRawProjectConfigFromDisk(projectID));
+  const readProjectSetup = async (projectID: string | undefined) => mergedProjectSetupOf(projectID, await readRawSetup(projectID));
 
   const updateProjectSetup = async (projectID: string | undefined, patch: SharedProjectDocument) => {
     const stored = projectSetupPatchToStored(patch);
-    return withProjectWriteLock(projectID, async () => {
-      const existing = await readRawProjectConfigFromDisk(projectID);
-      const merged: SharedProjectDocument = { ...existing, ...stored };
+    const safeProjectID = sanitizeProjectID(projectID);
+    return withSetupWriteLock(safeProjectID, (storageID) => withProjectWriteLock(safeProjectID, async () => {
+      const existing = await readSetupOfStorage(storageID, safeProjectID);
+      const checkout = await readRawProjectConfigFromDisk(safeProjectID);
+      const merged: SharedProjectDocument = { ...existing.document, ...stored };
       for (const [key, value] of Object.entries(stored)) {
         if (value === undefined) delete merged[key];
       }
-      const commit = () => writeRawProjectConfigToDisk(projectID, merged);
-      const enabled = merged.notesTodosInRepository === true;
-      if ((existing.notesTodosInRepository === true) !== enabled && switchNotesTodosStorage && projectID !== undefined) {
-        await switchNotesTodosStorage(projectID, { enabled, file: notesTodosFileOf(projectID, merged), commit });
+      const wasEnabled = checkout.notesTodosInRepository === true;
+      const enabled = Object.hasOwn(stored, 'notesTodosInRepository') ? stored.notesTodosInRepository === true : wasEnabled;
+      if (enabled) merged.notesTodosInRepository = true;
+      else delete merged.notesTodosInRepository;
+      const commit = async () => {
+        await writeSetupOfStorage(storageID, merged);
+        if (existing.inCheckout || enabled !== wasEnabled) {
+          const { notesTodosInRepository: _previous, ...rest } = checkout;
+          await writeRawProjectConfigToDisk(safeProjectID, enabled ? { ...rest, notesTodosInRepository: true } : rest);
+          if (existing.inCheckout) await removeSetupFromCheckoutUnlocked(safeProjectID);
+        }
+      };
+      if (wasEnabled !== enabled && switchNotesTodosStorage) {
+        await switchNotesTodosStorage(safeProjectID, { enabled, file: notesTodosFileOf(safeProjectID, merged), commit });
       } else {
         await commit();
       }
-      return mergedProjectSetupOf(projectID, merged);
-    });
+      return mergedProjectSetupOf(safeProjectID, merged);
+    }));
   };
 
   const updateSharedProjectSetup = async (projectID: string | undefined, patch: SharedProjectDocument) => (
-    withProjectWriteLock(projectID, async () => {
-      const personalRaw = await readRawProjectConfigFromDisk(projectID);
+    withSetupWriteLock(projectID, (storageID) => withProjectWriteLock(projectID, async () => {
+      const personal = await readSetupOfStorage(storageID, sanitizeProjectID(projectID));
+      const personalRaw = personal.document;
       const projectPath = projectPathOf(projectID, personalRaw);
       await assertProjectCheckout(projectPath);
       const currentRead = await readSharedProjectConfig(projectID, personalRaw);
@@ -1096,9 +810,11 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const personalNext = { ...personalRaw };
       if (hash) personalNext.sharedTrust = { hash, trustedAt: Date.now() };
       else delete personalNext.sharedTrust;
-      await writeRawProjectConfigToDisk(projectID, personalNext);
+      await writeSetupOfStorage(storageID, personalNext);
+      if (personal.inCheckout) await removeSetupFromCheckoutUnlocked(sanitizeProjectID(projectID));
+      if ((await readRawProjectConfigFromDisk(projectID)).notesTodosInRepository === true) personalNext.notesTodosInRepository = true;
       return mergedProjectSetupOf(projectID, personalNext);
-    })
+    }))
   );
 
   const updateSharedProjectEntry = async (projectID: string, projectPath: string, key: string, mutate: SharedEntryMutation) => {
@@ -1126,7 +842,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   };
 
   const resolveSharedPlansDir = async (projectID: string) => {
-    const personalRaw = await readRawProjectConfigFromDisk(projectID);
+    const personalRaw = await readRawSetup(projectID);
     const projectPath = projectPathOf(projectID, personalRaw);
     if (!projectPath) return null;
     return resolvePlansDirectory(fsPromises, path, projectPath, sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw)));
@@ -1138,7 +854,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   };
 
   const resolveNotesTodosFile = async (projectID: string) => {
-    const personalRaw = await readRawProjectConfigFromDisk(projectID);
+    const personalRaw = await readRawSetup(projectID);
     if (personalRaw.notesTodosInRepository !== true) return null;
     const file = notesTodosFileOf(projectID, personalRaw);
     if (!file) throw new Error('project checkout not found');
@@ -1146,26 +862,13 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   };
 
   return {
-    readProjectSetup,
-    updateProjectSetup,
-    updateSharedProjectSetup,
-    readSharedProjectFile,
-    updateSharedProjectEntry,
-    resolveSharedPlansDir,
-    resolveNotesTodosFile,
-    listScheduledTasks,
-    listScheduledWorktreeCleanups,
-    saveScheduledWorktreeCleanup,
-    finishScheduledWorktreeCleanup,
-    upsertScheduledTask,
-    deleteScheduledTask,
-    updateScheduledTaskState,
-    updateScheduledTaskStateIf,
-    reconcileLoopTasks,
-    setLoopApproval,
-    isLoopCheckApproved: async (projectID: string, loopFile: string, check: string) => (
+    ...taskSync.methods, readProjectSetup, updateProjectSetup, updateSharedProjectSetup, readSharedProjectFile, updateSharedProjectEntry,
+    resolveSharedPlansDir, resolveNotesTodosFile,
+    listScheduledTasks, upsertScheduledTask, deleteScheduledTask, updateScheduledTaskState, updateScheduledTaskStateIf,
+    listScheduledWorktreeCleanups, saveScheduledWorktreeCleanup, finishScheduledWorktreeCleanup,
+    reconcileLoopTasks, setLoopApproval, isLoopCheckApproved: async (projectID: string, loopFile: string, check: string) => (
       isLoopCheckApproved(loopFile, check, readLoopApprovals(await readRawProjectConfigFromDisk(projectID)))
     ),
-    resolveProjectConfigPath,
+    resolveProjectConfigPath, resolveSetupPath, adoptPersonalSetup,
   };
 };

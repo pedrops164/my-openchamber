@@ -22,6 +22,11 @@ This module owns OpenChamber's own update routes: the update check, release note
   `process.exit` left that OpenCode running after the server was gone. The
   process exits after the spawn either way, with code 1 if the script could
   not start, so a closed server never stays up without a listener.
+- A paired hub may call the update check and the install route
+  (`isHubCaller`, the hub's client token). Its check never reports usage, and
+  in enterprise mode both answer it 403 `enterprise_mode` while this
+  computer's own window still checks and updates. The hub reaches these routes
+  through its `node/update-*` aliases (`../nodes/DOCUMENTATION.md`, *Policy*).
 - Restarted OpenChamber servers receive the existing UI password through the update child's environment because flags appear in process lists and logs. Batch log text escapes command syntax and percent expansion, and restart commands double literal percent characters so cmd preserves them.
 
 ## Modules
@@ -37,7 +42,10 @@ retry. Starting another installation clears the previous restart error.
 The shared UI's `lib/web-update.ts` parses install/check responses and waits
 for the installed native target version, rather than treating absence of a
 newer release as installation success. Poll requests have individual deadlines
-within a ten-minute overall deadline.
+within a ten-minute overall deadline. A server that refused connections and then answers on
+its previous version ends the wait as a failed update, so the dialog says which
+version still runs instead of waiting out the deadline; a timed-out check is no
+proof of a restart and does not count.
 
 - `registerOpenChamberRoutes(app, dependencies)`: registers OpenChamber endpoints:
   - `GET /api/openchamber/update-check`
@@ -92,7 +100,10 @@ within a ten-minute overall deadline.
       foreground server without a service manager `installBlocked:
       'service-manager'`, so clients show manual steps in place of an Update
       button.
-    - Desktop-managed hosts delegate authenticated Web update requests to the Electron main process, which checks, downloads, and applies the update through `electron-updater` before restarting the host. A host installed from a Linux `.deb` or `.rpm` asks for the administrator password on its own screen, so its check reports `installBlocked: 'desktop-host'` and the install route answers 409 `DESKTOP_UPDATE_LOCAL_ONLY` before anything stops; clients say to update on that computer.
+    - Desktop-managed hosts delegate authenticated Web update requests to the Electron main process, which checks, downloads, and applies the update through `electron-updater` before restarting the host. A host installed from a Linux `.deb` or `.rpm` asks for the administrator password on its own screen, so its check reports `installBlocked: 'desktop-host'` and the install route answers 409 `DESKTOP_UPDATE_LOCAL_ONLY` before anything stops; clients say to update on that computer. While the desktop app is closed, its
+      server service answers the check itself from the desktop release
+      manifests (`packages/electron/server-service/DOCUMENTATION.md`); the npm
+      channel and dist-tags never decide for a desktop host.
     - Foreground servers running under a systemd unit queue installation in
       a separate transient unit and restart the configured service afterwards.
       `OPENCHAMBER_SYSTEMD_UNIT` overrides the default `openchamber.service`.

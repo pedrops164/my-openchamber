@@ -2,6 +2,484 @@
 
 <!-- Legacy copy for app versions up to 1.22.1, which fetch this file for their update notes. Generated from changelog/*.md while it exists; delete it after 2026-09-19 and nothing will recreate it. -->
 
+## [2.11.1] - 2026-12-20
+
+Give your lead a goal and agree on models once. The lead plans who does what, hands the work to agents and decides how to check the result.
+
+### New
+
+- **Squad:** your lead decides when to assemble a team for similar tasks or work that shares files or resources. Agents pick up tasks from one queue. Overview shows who's working on what and why tasks are waiting.
+- **Shell commands:** see what your agent is running right in chat. Click a command above the composer to follow its output live, even when a subagent started it. (thanks to @William-AIdev)
+- Git: switch from List to Graph in commit history to see where branches split and merge. Hover to follow a branch, or search to highlight matches while keeping the graph in view.
+- Mobile: tap the pin below the chat header to see pinned messages, notes and plans together. Jump to the original message or unpin an item from there. (thanks to @deatheros)
+- Chat: choose Annotate on an image to draw arrows, add shapes or write a note. Add to chat attaches a marked copy to your draft. (thanks to @Fanghj256)
+- Sidebar: on desktop, choose Display as > Sessions to list worktree chats separately. You can still filter by branch. (thanks to @EgilSandfeld and @mariopasquali)
+- Sidebar: mark one session Done or put it back in work with Track, even when you group sessions by worktree.
+- Work status: press `Cmd+Option+B` on Mac or `Ctrl+Alt+B` on Windows and Linux to show or hide the panel. You can change the shortcut in Settings.
+- Machines: answer a request for a password or token from the hub. Only the paired machine that asked can decrypt your answer. (thanks to @JosueGalRe)
+- Settings/Sessions: choose the model that names new sessions and handles Rename with AI. With an external OpenCode server, the choice may apply only to renaming. (thanks to @tweedge)
+- Settings/Appearance: adjust Chat line height independently of the font size. (thanks to @ekisu)
+- Settings/MCP: turn on Keep MCP switches in the chat temporary to try a server from Work status without changing your config. Restarting OpenCode restores your saved choices. (thanks to @ykakade)
+- Scheduled tasks: skip the model call when a check prints the same output as the last time it sent a prompt.
+- Notifications: add `{machine_name}` to a template to tell which paired machine sent the notification. (thanks to @JosueGalRe)
+- Providers: use Sign in again on the Claude Agent account to renew your Claude Code login from OpenChamber, even from your phone.
+- Providers: choose Gemini Decision 1 or Decision 2 for classification in Settings > Providers. (thanks to @blaufink)
+- Desktop: choose Update now during the idle countdown to install a downloaded update immediately. (thanks to @herbkk)
+- Extensions: open an extension's settings from its card in Settings > Extensions. Click a notification from an extension to open its panel. (thanks to @mv2sa)
+- Leads: installed extensions can add icon packs to the symbol picker. (thanks to @ChangeHow)
+
+### Improvements
+
+- **Leads:** routine results arrive in batches. Questions, failures and stalled tasks wake the lead immediately so it can step in while the rest of the team keeps working.
+- Chat: draft comments on quotes are numbered to match the passages they refer to. After you send them, the passages stay underlined. (thanks to @William-AIdev)
+- Chat: pinned messages and linked replies show the question from a decision card. (thanks to @sergiopadure)
+- Chat: search scrolls sideways to reveal matches in wide tables and code blocks. Search previews keep the words before the match. (thanks to @Cachey4467 and @751836594)
+- Sessions: the session switcher shows which chats need permission or an answer. With Animated running indicators on, the icon moves and the tab title stays still. (thanks to @JeremyKennedy and @herbkk)
+- Activity: turn on Animated running indicators to see distinct animations for running commands, subagents and other work. The current activity also lights up in chat. (thanks to @KonTy)
+- Sidebar: scrolling long session lists and opening large groups is smoother. (thanks to @JosueGalRe)
+- Settings/Sessions: Compact at lets you enter the percentage of context you want to use before OpenCode summarizes the chat. (thanks to @Fanghj256)
+- Notifications: subagent errors are muted by default. Turn on Subagent errors in Settings > Notifications to get them alongside errors from the main session. (thanks to @a-monteiro)
+- Scheduled tasks: projects with tasks come first. Search for a project and pick from the agents and models available there. (thanks to @christophmertins and @JosueGalRe)
+- Voice: ending a conversation saves unfinished speech in the original draft. Long stretches of speech no longer cut off at five minutes, and you can retry a failed transcription.
+- Voice: supported phones keep the screen awake while you dictate. Recording can continue if you lock the phone. (thanks to @lrq3000)
+- Workspace: an expanded panel stays expanded when you switch projects. Reloading restores the usual width and brings back the sidebar if expansion hid it.
+- Workflows: questions now show Markdown formatting. (thanks to @ColaHikari)
+- Desktop: Open In lists Antigravity and Antigravity IDE separately. (thanks to @Chipsnet)
+
+### Fixes
+
+- Desktop: removed a file access command that could expose saved SSH passwords and server credentials. (thanks to @DeryFerd)
+- Desktop: reloading keeps the window on its chosen server, including Local, and keeps paired credentials out of requests to the local server. (thanks to @40960)
+- Windows: fixed a crash on first install. An interrupted update on Windows or a failed AppImage update on Linux leaves a working copy of the app.
+- Windows: fixed flickering and windows disappearing behind their translucent backgrounds. Opening a folder brings a hidden Explorer window back. (thanks to @deatheros, @c-w-xiaohei and @Danburen)
+- Linux: a stuck notification service could freeze the app. On supported systemd setups, a command running out of memory could also take down the whole session. (thanks to @KonTy)
+- Android: reconnecting could crash the app if two saved servers had the same address. Tapping a notification now checks that the server is reachable. (thanks to @arnesacnussem and @JosueGalRe)
+- Android: the keyboard could cover Send in the browser, and Enter on some phone keyboards didn't run the command in Terminal. (thanks to @foundryseven and @starflowerH)
+- Voice: fixed silent recordings on Android and replies playing through the earpiece. Dictation also keeps audio recorded while a local model loads. (thanks to @gustavomello9600 and @lrq3000)
+- Voice: English acronyms in Chinese replies are pronounced in English.
+- Mobile: long-pressing a session opens just one menu. On iPad, window controls no longer cover the menu button. (thanks to @ChangeHow)
+- Chat: pressing Send again while an attachment loads no longer sends twice. Removing the last attachment leaves an empty draft unsendable. (thanks to @HewJhong and @40960)
+- Chat: an unsent draft keeps the model you picked when you leave and come back. Switching back between tool calls keeps you at the latest message.
+- Chat: a new fork opens where you forked it. Calling the same subagent again keeps its first answer and timing visible. (thanks to @Shivamku19 and @mv2sa)
+- Chat: questions and permission requests from subagents in other folders could leave the parent chat waiting with no way to answer. (thanks to @foundryseven)
+- Chat: triple-clicking a paragraph opens the selection menu. Quoting a line from a formatted diff keeps the selected text. (thanks to @gaojunran, @chiamsun and @dancvv)
+- Chat: short file links in replies open the matching path. Files opens the session's own folder even if you haven't visited it yet. (thanks to @herbkk)
+- Chat: `/compact` waits its turn in Queue mode. Conversation-only rewind appears only when the connected OpenCode supports it. (thanks to @40960)
+- Chat: snippets come from the chat you're typing in, and reconnecting keeps an unfinished Quick Create draft. (thanks to @40960)
+- Chat: edit previews could mistake lines beginning with `++` or `--` for file headers and show the wrong change counts. (thanks to @Mattbusel)
+- Chat: a missing closing parenthesis could leave an otherwise complete interactive card blank.
+- Sessions: time spent waiting for a pull request or an extension no longer counts as active work. (thanks to @gaojunran)
+- Sessions: a child session's hover card shows its own project. Running subagents could disappear when you reopened a project. (thanks to @yaelool and @JeremyKennedy)
+- Sessions: creating a session in an untrusted folder now reports the trust problem. Automatic cleanup retries after a failed run. (thanks to @webinstudio-plugins and @foundryseven)
+- Leads: Overview follows the interface language and shows the latest summary when you return to a project. Conversation keeps compaction notices. (thanks to @MorningStar0709, @Juupeee and @40960)
+- Agents: replies to follow-up questions now reach the parent even when the child goes back to waiting. Timers and watches recover after a server restart. (thanks to @mv2sa)
+- Agents: after a restart, agents could lose access to memory and other tools for several minutes. (thanks to @chekolyn)
+- Agents: fixed instructions that made agents repeat earlier findings each time they woke up. (thanks to @JuanMCanchala)
+- Chat: when summarizing a session, OpenChamber could prevent your provider from reusing cached input. (thanks to @CoolZxp)
+- Scheduled tasks: enabling a synced task could run it on two machines. A synced loop still needs approval on the machine that runs it. (thanks to @JosueGalRe)
+- Scheduled tasks: an agent can no longer overwrite a newer edit or restore a deleted task. A missing agent now shows a failed run. (thanks to @JosueGalRe)
+- Machines: secret requests reappear after reload. Notifications name the right project, and GitLab checks and board edits run on the paired machine. (thanks to @JosueGalRe)
+- SSH: cancelling a connection stops the attempt. OpenChamber reconnects when a managed machine's server stops. (thanks to @KonTy)
+- Desktop: clicking a local notification while connected through a relay reuses the local window.
+- Browser: sending a message to an OpenChamber dev server through the desktop preview could fail with "Cross-origin request denied". (thanks to @UnOrdinary95)
+- Browser: agents no longer get instructions to resize a page when the connected browser can only display it. (thanks to @AyhamJo7)
+- Updates: remote clients can see available updates while the host app is closed. Updating an npm install targets the running copy, including over SSH. (thanks to @lx3133584 and @dancvv)
+- Git: switching servers stops pending Git actions from running on the wrong machine. File names keep leading and trailing spaces. (thanks to @IbrahimKhan12)
+- Git: the wide panel respects your Flat list or Tree choice. Branch, commit and pull request comparisons show changed images. (thanks to @foundryseven and @gaojunran)
+- Git: changed-file links open outside repositories, and a failed search for nested repositories no longer closes the panel. (thanks to @freddynyembi and @mv2sa)
+- Worktrees: fixed missing files in partial clones and Git LFS downloads over SSH. (thanks to @40960 and @Juupeee)
+- Git: error messages now hide credentials even when spaces in them are encoded as `+`. (thanks to @751836594)
+- GitLab: checking sign-in status or opening merge requests no longer starts a new device login. GitHub Enterprise sign-in recovers after a temporary outage. (thanks to @JosueGalRe and @chiamsun)
+- Walkthrough: you can approve an untrusted folder when prompted, and generate or cancel a walkthrough on a paired machine. (thanks to @foundryseven and @William-AIdev)
+- Providers: editing a custom provider keeps model mappings and limits. Custom OpenAI image models could appear in the picker but fail to generate images. (thanks to @mv2sa and @Juupeee)
+- Usage: Claude keeps the last known limits marked Stale when access expires. Kimi's five-hour usage could show zero despite recent use. (thanks to @yulia-ivashko and @lx3133584)
+- Settings/Agents: clearing the last override restores the built-in agent. Custom agents keep their own names. (thanks to @Hayston1001)
+- MCP: a disabled local server only asks for trust when you connect it. Local IPv6 connections bypass the configured proxy. (thanks to @dancvv and @lx3133584)
+- Trackers: disconnecting an account clears its issue badges and details. (thanks to @dancvv)
+- Extensions: services can read large OpenCode session lists without losing the results. (thanks to @mv2sa)
+
+### SDK
+
+- Settings: declare `contributes.settings` to add text fields, checkboxes and dropdowns. Read the values with `onSettings` or `readSettings()`. (thanks to @mv2sa)
+- Work status: call `setStatusSummary()` to keep a short summary visible when the user folds your section. (thanks to @mv2sa)
+- Leads: use `contributes.iconPacks` to offer custom symbols, including icons tinted with the lead's color. (thanks to @ChangeHow)
+
+### Misc
+
+- Agents: existing Pools continue as Squads. Scripts using `pool.*` still work.
+- OpenCode: updated the bundled server to 2.6.6.
+- Server: set `OPENCHAMBER_GUEST_FRAME_INLINE=1` if extension panels open blank behind a sign-in proxy. (thanks to @KoriSeng)
+
+## [2.11.0] - 2026-12-18
+
+### New
+
+- **Voice:** tap the microphone and choose Conversation to talk to your agent hands-free. You can interrupt the agent mid-reply or keep talking while you look at another chat.
+- Mobile: keep talking with your phone locked. You can end the conversation from the lock screen on iOS and Android.
+- Voice: choose a voice for each language when you use local voices or macOS Say.
+- Voice: the agent speaks in Conversation mode even if you've turned off automatic reading for other messages.
+- Voice: dictate in Ukrainian with Parakeet and hear replies in Ukrainian with HolosTTS.
+- Voice: you can run Supertonic 3 and Qwen3-TTS on your own computer.
+- Voice: use your existing OpenCode providers for dictation and reading replies aloud.
+- Sessions: right-click a session and choose Open in > New tab. It stays open when you click another session. (thanks to @yulia-ivashko)
+- Chat: see all the images in a chat under Context sources. Select an image to find the message it came from.
+- Providers: on OpenCode 2.6 or later, new custom providers update their model lists automatically. For existing providers, choose Automatic.
+- Desktop: you can turn window transparency on or off separately on each computer.
+- Code Mode: scripts can show forms in chat and ask for passwords privately.
+- Workflows: you can write scripts in TypeScript. OpenChamber checks for errors before you approve a script and shows you which line to fix.
+
+### Improvements
+
+- **Chat:** switching chats is faster, and scrolling is smoother while the agent writes a long reply.
+- Workspace: chat and context panels each have their own frame. The sidebar and panels open and close more smoothly.
+- Code Mode: follow each step of a script and see its result. You can keep earlier steps open while the script runs.
+- Chat: arrow keys scroll the chat. Use `Alt+Up` and `Alt+Down` to jump between your messages.
+- Chat: with OpenCode 2.6.4, stopping or archiving a session ends background commands without prompting the agent to reply again.
+- Catch up: start a new chat to review work across the project and choose which sessions to mark done. In an existing chat, you get a recap of that task.
+
+### Fixes
+
+- **Long chats:** fixed a bug that made OpenCode run out of memory and crash during long conversations.
+- Chat: switching chats no longer flashes a blank screen or loses your place.
+- Chat: your message no longer jumps up a line just after you send it.
+- Composer: pressing Up while typing no longer replaces your draft. To browse earlier messages, press Up in an empty text box.
+- Notifications: you get one error alert if the agent can't finish its reply. You won't get alerts while it retries. (thanks to @yulia-ivashko)
+- Chat: you can see Submit and Cancel as soon as the agent asks a question, even if it's still working. (thanks to @yulia-ivashko)
+- Skills: typing `$` brings up the list right away, even with hundreds of skills. (thanks to @yulia-ivashko)
+- Files: closing a large one-line JSON file or switching away from it no longer freezes the app. (thanks to @yulia-ivashko)
+- Leads: when all tasks use the same worktree, the lead's chat now shows changes and previews from that worktree.
+- Leads: an idle lead no longer sends an extra reply when a report is waiting.
+- Worktrees: Git submodules no longer block deletion of a worktree with no uncommitted changes. (thanks to @yulia-ivashko)
+- Windows: you can delete a worktree after moving the last session out of it, even if background tools were using it.
+- Machines: chats from another computer no longer appear under a subfolder when they belong to the main project. (thanks to @yulia-ivashko)
+- Desktop: signing back in through a private relay no longer leaves you stuck on "OpenCode isn't answering". (thanks to @yulia-ivashko)
+- Windows: Keep computer awake now stops your PC from going to sleep when idle. (thanks to @yulia-ivashko)
+- Windows: the Workflows window now lists your runs even when you open it separately. (thanks to @airtaxi)
+- macOS: opening a light window no longer makes a dark window flash.
+- Desktop: you can drag the window from the space above the sidebar even when the tabs scroll. (thanks to @yulia-ivashko)
+- Workspace: you can drag a panel to the right side again when that side is empty.
+- Sidebar: if you chose to hide Chats, it disappears again when you remove the last chat. (thanks to @yulia-ivashko)
+- Integrations: sign in to your Git host outside OpenChamber and you'll see the updated connection status when you return. (thanks to @ChangeHow)
+
+### Misc
+
+- OpenChamber now includes OpenCode 2.6.4.
+
+## [2.10.2] - 2026-12-16
+
+### New
+
+- **Leads:** ask a lead to run a standing team of agents. Open Overview above the chat to see who's working on each part, check results and answer questions. Background reports go to Activity.
+- **Chat:** choose Rewind conversation only to try a different prompt and keep your files as they are. This works with the bundled OpenCode server when only one session needs rewinding (thanks to @herbkk).
+- Chat: select text and pick a quick reply to quote it in your draft. Set up to 5 replies in Settings > Chat > Composer (thanks to @gaojunran).
+- Chat: add a note when you deny permission so the agent knows why (thanks to @white0521).
+- Chat: set Save attachments as files to All attachments to give the agent's tools a temporary file path for each upload (thanks to @Edigorin).
+- Chat: choose whether to save a message as a PNG, copy the image to the clipboard or do both in Settings > Chat > Messages (thanks to @gaojunran).
+- Chat: agents can draw heatmaps, waterfall charts and Gantt charts in replies, and show trends inside tables.
+- Sidebar: group projects and sessions by machine or hide work on other machines from the display menu (thanks to @JosueGalRe and @Silvenga).
+- Sidebar: click a selected filter again to exclude it from a custom section (thanks to @EgilSandfeld).
+- Leads: ask for routine reports in batches and get decisions and failures right away. You can also ask the lead to wait for a condition without calling a model for each check.
+- Usage: ask an agent to watch a provider's quota and wake up when it resets or drops below a threshold you choose.
+- Leads: turn on Strategic review in Overview settings for a fresh look at the brief and results every 3 hours of active work. Each review uses additional model calls.
+- Workflows: approve a batch of jobs and their models once. The coordinating agent can start jobs in stages and resume an interrupted round.
+- Desktop: keep the computer awake only while local tasks run. On macOS and Windows you can also keep it awake while plugged in (thanks to @William-AIdev).
+- Notifications: mute phone alerts while you're using the computer running the desktop app (thanks to @a-monteiro).
+- Desktop browser: you can accept a self-signed certificate when opening a device by IP address, such as a router on your network (thanks to @sergiopadure).
+- Extensions: chats on a paired machine use that machine's slash commands, menu actions, links, tool cards and interactive blocks (thanks to @JosueGalRe).
+- Extensions: approved extensions can send notifications. Choose which ones to hear from in Settings > Notifications (thanks to @mv2sa).
+- Extensions: configure an extension's OpenCode plugin in Settings, including any API keys it needs (thanks to @JosueGalRe).
+
+### Improvements
+
+- **Chat:** zoom in on screenshots, browse thumbnails and open pictures inside pages an agent draws. On phones you can save pictures to your gallery or share them directly (thanks to @deatheros and @mv2sa).
+- Chat: paste formatted text from documents, emails and web pages to keep headings, lists, links and emphasis as Markdown (thanks to @sergiopadure).
+- Chat: updates from large groups of agents take less time to process while you type.
+- Chat: stop one wait from the composer and leave the others running (thanks to @JosueGalRe).
+- Terminal: select output and press Cmd+L or Ctrl+L to attach it to chat (thanks to @SajjadPSavoji).
+- Goals: give slower models more time in Settings > Chat > Assistance > Goal > Progress check wait (thanks to @KonTy).
+- Mobile: the composer shows project, branch and machine names when there's room.
+- Sessions: shorter status labels leave more room for linked issue and pull request titles (thanks to @gaojunran).
+- Sessions: the recap opens with the most important result in one sentence.
+- Worktrees: creating a worktree with submodules is faster when a local checkout already has their history (thanks to @bkreynen).
+- Extensions: panels from paired machines can show confirmations, open links, copy text and update as you work (thanks to @JosueGalRe).
+- Extensions: full-screen pages can ask before you leave with unsaved changes (thanks to @mv2sa).
+
+### Fixes
+
+- Rewind: OpenChamber asks before deleting an ignored folder that contains files, including files you added yourself (thanks to @KonTy).
+- Projects: saving settings on one device no longer removes projects added on another (thanks to @mv2sa).
+- Security: project trust checks now catch changes to plugin files and MCP launch settings. Listing saved workflows no longer runs code from them.
+- Security: other websites can no longer make unauthorized changes through your server. File previews and extensions can no longer reach files outside their allowed folders.
+- Security: desktop and mobile connections, Git operations and GitLab links keep credentials with the intended server (thanks to @IbrahimKhan12).
+- Security: embedded pages can no longer trigger app shortcuts, and deleting a skill removes only the selected copy.
+- Chat: the conversation no longer jumps when you send a quoted comment, a delayed reply starts or tool previews change.
+- Chat: permission requests and questions from subagents working in other folders now appear above the parent's composer (thanks to @Cyneric).
+- Chat: a file mentioned in your message no longer appears a second time as an attachment card (thanks to @D0ktay).
+- Chat: interactive blocks no longer show up as code when the agent puts the language on the wrong line. Extension blocks also accept JSON in text fields (thanks to @itzrnvr).
+- Chat: a temporary connection failure no longer makes a provider's logo disappear from replies (thanks to @Hayston1001).
+- Mobile: Send and Queue work on the first tap even when the keyboard is finishing a character (thanks to @gaojunran).
+- Mobile: opening the keyboard with a long draft and a `/btw` answer no longer crashes chat (thanks to @Naputt1).
+- Notifications: tapping a phone alert opens the session as soon as the server connects. Alerts for pinned chats open on the right machine while the sidebar loads (thanks to @JosueGalRe).
+- Scheduled tasks: restarting OpenChamber no longer skips imminent runs or leaves interrupted tasks and goals stuck. Watches and waits resume once OpenCode is ready (thanks to @mv2sa).
+- Machines: new drafts start with a model available on the selected computer, and worktrees stay in the sidebar if Git briefly fails (thanks to @JosueGalRe).
+- Machines: screenshots and local images now load in chats opened from another computer (thanks to @mv2sa).
+- Leads: Overview and Brief now load and stay up to date for leads on paired machines and in isolated spaces (thanks to @JosueGalRe).
+- Sidebar: active reviews and `/btw` chats move above older subagents without a reload (thanks to @IbrahimKhan12).
+- Archive: an archived child session now appears even when its parent is still active (thanks to @nickchomey).
+- Changes: search finds text in expanded lines and clears outdated matches when the file changes.
+- Git: switching servers cancels queued reverts and branch switches. Dropping a stash no longer risks deleting one just added in another worktree (thanks to @IbrahimKhan12).
+- Git: diffs, Walkthrough and the skills catalog now pick the right files when names contain brackets, quotes or non-English characters (thanks to @IbrahimKhan12).
+- GitHub: pull requests show up after a repository rename even if your remote still uses the old name (thanks to @nycanshu).
+- Files: ignored files with special characters in their names stay hidden when Show gitignored files is off (thanks to @IbrahimKhan12).
+- Files: a PDF that changes on disk stays on the page you're reading until you choose to reload it (thanks to @ytetsuwo).
+- Files: a syntax highlighting error no longer takes down the editor (thanks to @YZenKid).
+- Terminal: finished project actions no longer appear to be running on remote servers (thanks to @IbrahimKhan12).
+- Desktop: a detached Subagents panel no longer opens blank when you use several hosts (thanks to @dancvv).
+- Desktop: screenshots of device previews stay sharp even when the browser panel is narrow (thanks to @dancvv).
+- Desktop: an interrupted update download no longer opens a JavaScript error dialog (thanks to @alohaninja).
+- Sign-in: a browser rechecking your session no longer gets an empty response that can block access (thanks to @ZJustin117).
+- OpenCode: restarting or closing OpenChamber no longer stops unrelated processes that share a port (thanks to @IbrahimKhan12).
+- Models: Walkthrough and Small Model now find providers configured only in the current project on the bundled server.
+- Plugins: providers that use Effect now load with the bundled OpenCode server (thanks to @starflowerH).
+- Extensions: you can remove or reinstall an extension after a failed update leaves part of it behind (thanks to @IbrahimKhan12).
+- Settings: saving settings, memories or project context preserves symbolic links to shared files (thanks to @starflowerH and @JuanMCanchala).
+- Usage: a negative token count from OpenCode no longer makes the app rebuild usage history on every sync (thanks to @k65010825-ship-it).
+
+### SDK
+
+- Workflows: use `listWorkflowRuns`, `onWorkflowRuns` and `openWorkflowRun` to show a session's progress and open a run from your panel (thanks to @Phototonic).
+- Notifications: request the `notify` capability and call `notify()` from a panel or service to use the user's enabled channels (thanks to @mv2sa).
+- Pages: call `reportPageDirty()` to ask before closing a full-screen editor with unsaved changes (thanks to @mv2sa).
+- Plugins: declare typed fields in `contributes.opencodePlugin.options` and update them with `setOpenCodePluginOptions()` (thanks to @JosueGalRe).
+- Waits: update a pending `label`, return `complete: true` to finish quietly or set `stop: true` to hear when someone stops a wait (thanks to @a-monteiro).
+- Localization: follow language changes with `onLocale()` in panels and read the current language with `readLocale()` in services (thanks to @JosueGalRe).
+
+### Misc
+
+- Docker: set `OPENCHAMBER_UI_PASSWORD_FILE` to read a mounted secret. The password stays out of the process list, and the container reports when its server is unhealthy (thanks to @DeryFerd).
+- Server: startup warns when you've allowed access from the local network without a password (thanks to @DeryFerd).
+
+## [2.10.1] - 2026-12-14
+
+### New
+
+- **Chat: edit, send after the current reply, or delete a message the agent has not received yet.** Open its menu while it is waiting and choose what you want.
+- **Machines: choose whether agents may use a computer.** The new Agents can use this machine switch in Settings > Machines starts off for newly added computers, and computers already added keep it on.
+
+### Improvements
+
+- **Chat: replies and tool rows open smoothly as they arrive, and the chat holds still while a reply streams.** Folds open and close smoothly, and labels such as "3 tools" roll their numbers as they change.
+- Sidebar: large session lists update without slowing the window down.
+- Chat: a chain of wake replies from the same agent shares one footer instead of repeating the model and duration line after every short reply.
+- Chat: session rows and workflow agents name a computer only when they run on another one, and no longer say "on this computer".
+
+### Fixes
+
+- Agents: builds and test runs no longer wait in a shared queue between sessions. The queue from 2.10.0 could hold commands forever on Windows and Linux, opened a console window for each job on Windows, and made agents wrap even trivial commands, so it is gone.
+- Workflows: a busy lead no longer starts extra turns to answer quiet waiting notes, and those notes no longer fill its chat.
+- Security: server access tokens are no longer sent to other hosts when loading images and other assets (thanks to @DeryFerd).
+- Desktop: a light transparent theme no longer paints the composer black behind dark text, and italic text keeps its full opacity in see-through windows (thanks to @KonTy).
+- Terminal: clicking the terminal tab that is already open no longer freezes its live output (thanks to @Gautam0507).
+- Chat: Copy on a stopped or failed reply now copies the answer text, and still copies the notice when there is no answer (thanks to @Gautam0507).
+- Chat: local Markdown images whose file names contain non-ASCII letters, such as Chinese characters, now show in replies (thanks to @theshasha).
+- Machines: automatic agent slots no longer make a machine time out and show as unreachable (thanks to @dancvv).
+- Settings/Machines: a saved connection to the current server shows as connected instead of unreachable (thanks to @dancvv).
+- Extensions: a panel from a paired machine can no longer take focus while you type in the composer; if it asks for focus, your draft stays and the panel offers Try again. Hidden machine panels now reload fresh when you return (thanks to @JosueGalRe).
+
+### Misc
+
+- Dictation: bundled speech recognition library updated to 2.0.4.
+
+## [2.10.0] - 2026-12-11
+
+### New
+
+- **Machines: run sessions on your other computers from one window.** Add a computer in Settings > Machines, then pick it when you start a session. Its chats, files, Git, terminal and dev server previews open right here.
+- Move session: continue a session on another machine. The conversation and uncommitted changes to tracked files move with it.
+- Chat: agents can show interactive MCP Apps under their tool calls. Turn it on in Settings > MCP, then use the app's buttons and forms in the chat.
+- Agents: an agent can start sessions and workflow agents on a paired machine, or on whichever one is least busy.
+- Machines: manage settings, providers and usage of a paired machine, and update OpenChamber on it, without leaving your window.
+- Machines: turn off Allow agents for a computer to stop its agents from working on yours (thanks to @JosueGalRe).
+- Chat: send audio and video to models that accept them (thanks to @JoseGalRe).
+- Usage: Work Status lists your unused Claude and Codex limit resets, and you can use one right there (thanks to @deatheros).
+- Usage: Show all accounts in Work Status lists every signed-in account with its own limits, and the compact view names the account it shows (thanks to @deinspanjer).
+- Files: search inside files from the main window (thanks to @gaojunran).
+- Mobile: Take photo in the attachment menu adds a picture straight to your message (thanks to @jsuchal).
+- Android: hold the power button to start dictating, once OpenChamber is your digital assistant (thanks to @JeremyKennedy).
+- Languages: OpenChamber speaks Italian and Galician (thanks to @DeoEsor, @B1NAR10).
+- Trackers: comment on an item from its page or the board, and use saved filters as a board view when the tracker extension supports it (thanks to @pgquiles).
+- Agents: heavy builds and test runs from several sessions take turns so they don't choke the computer.
+- Sessions: Copy session link in the session menu, and session ids in replies open that session.
+- Chat: search your prompts in the prompt navigator once a session has more than 20 (thanks to @svileng).
+- Chat: dictate comments on selected text (thanks to @DaKheera47).
+- Themes: OpenChamber Low Contrast, light and dark.
+- Issues: search across all repositories of a folder on Gitea and Forgejo (thanks to @JeremyKennedy).
+- Issues: close a GitHub issue as a duplicate (thanks to @gaojunran).
+- Git: connect a self-hosted Git server over plain HTTP on a private network after you confirm it (thanks to @xcvsfsd).
+- Shortcuts: turn Goal Mode on and off from the keyboard (thanks to @christophmertins).
+- Settings: turn off the Looks done hint, compaction of sleeping Leads, or the sidebar opening at the window's edge (thanks to @JeremyKennedy, @yangyaofei, @robertoberto).
+- Linux: see-through desktop windows for themes with transparent colors, off by default (thanks to @KonTy).
+
+### Improvements
+
+- **Chat: keep reading and writing when the connection drops.** The open chat stays on screen with one line about the connection, and your draft waits until you send it (thanks to @sergiopadure).
+- Safety net: far fewer permission cards. Routine commands and work on the agent's own pull request run without asking; risky actions still show a card (thanks to @yulia-ivashko).
+- Composer: the thinking level has its own menu beside the model again, and replies show the level after the model name.
+- Chat: the Full chat width is back.
+- Chat: Show N earlier opens all steps of a running group, and you can close the group while the agent works.
+- Sidebar: long lists of subagents fold behind Show more.
+- Sessions: a session whose folder was deleted stays readable and moves to Archived.
+- Archive: archiving a session stops the dev servers and other background commands it started (thanks to @yulia-ivashko).
+- New session: search branches and worktrees in the picker, and click the project name in the heading to switch projects (thanks to @tomzx, @JeremyKennedy).
+- Chat: choice cards can come prefilled, a second press clears your pick, and Ctrl/Cmd+Enter sends your note (thanks to @JeremyKennedy).
+- Chat: declining a page asks first when you've typed a note (thanks to @mv2sa).
+- Chat: addresses without `https://`, such as `localhost:5173`, are links (thanks to @deatheros).
+- Composer: a notice tells you when your next message will switch the agent (thanks to @sergiopadure).
+- Composer: OpenCode's own `/goal` appears when Goal Mode is off (thanks to @SajjadPSavoji).
+- Composer: turn off `#` snippet suggestions in Settings > Chat.
+- Waits: click the row above the composer to see everything the agent is waiting on (thanks to @JosueGalRe).
+- Workflows: an agent waiting for a permission or an answer says so, and a click opens its question.
+- Files: downloads show progress and can be cancelled (thanks to @mv2sa).
+- Files: zoom into PDFs on phones, and a revealed file lands in the middle of the tree (thanks to @JeremyKennedy, @gaojunran).
+- Usage: show limit resets as time left, such as "in 2h 14m" (thanks to @cardin).
+- Dictation: the Parakeet Ultra model makes fewer mistakes.
+- Providers: sign in with a Google AI Ultra plan from the popular providers list.
+- Interface: icons grow with the interface text size (thanks to @kvrvgixzis).
+
+### Fixes
+
+- **Desktop: the app no longer burns CPU while idle** when the sidebar has a collapsed session with archived children.
+- Web and Desktop: opening multiple windows could cause high CPU usage, rising memory use and crashes (thanks to @40960).
+- Usage: OpenCode no longer freezes while usage history is counted on a large database (thanks to @yulia-ivashko).
+- Sidebar: no more "Something went wrong" on every launch after linking over 300 pull requests (thanks to @rmk40).
+- Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).
+- Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).
+- Chat: reopening a long autonomous session no longer hides every reply behind Load older messages (thanks to @mv2sa).
+- Chat: sent images no longer blink, and the `/btw` panel no longer closes by itself (thanks to @Naputt1).
+- Chat: background Code Mode scripts now show their status in the Script row. Expand it to see formatted output with line breaks (thanks to @40960).
+- Composer: a message whose send failed comes back to the composer with its context (thanks to @IbrahimKhan12).
+- Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.
+- Composer: capitalized commands such as `/Goal` work, so phone keyboards no longer break them (thanks to @mv2sa).
+- Providers: ChatGPT sign-in no longer ends with "fetch failed" on slow connections (thanks to @yulia-ivashko).
+- Providers: OpenCode Go chats no longer stay on an account that hit its limit (thanks to @yulia-ivashko).
+- GitHub: the account from GitHub CLI no longer disconnects when the CLI is slow (thanks to @yulia-ivashko).
+- Mobile: reopening the app reconnects right away and no longer says a working server isn't answering (thanks to @JosueGalRe).
+- Notifications: the phone stays quiet while you're active in another OpenChamber window, and unread replies stay unread behind a new draft (thanks to @a-monteiro, @mv2sa).
+- Worktrees: a merged worktree is no longer archived while its agents still work, and archiving keeps what you staged (thanks to @IbrahimKhan12).
+- Git: Push no longer fails in repositories with a very long history or many LFS files, and still shows as running after a reload (thanks to @IbrahimKhan12).
+- Git: Update branch restores the right stash, and deleting a worktree warns about commits that exist nowhere else (thanks to @IbrahimKhan12).
+- Git: Branch changes stay open so you can pick a base, and a conflicted file keeps its diff on screen (thanks to @jtreminio).
+- GitLab: running CI jobs no longer look passed, and repositories with SSH on another port show their issues (thanks to @kvrvgixzis, @Mumie-hub).
+- Files: autosave on a large file no longer closes the editor (thanks to @yulia-ivashko).
+- Files: pasting many cells into a CSV no longer freezes the table, and edits in big tables can't overwrite rows you don't see (thanks to @IbrahimKhan12).
+- Files: Word and other office previews open over plain HTTP (thanks to @AyhamJo7).
+- Settings: an agent's temperature, Top P and max steps are saved (thanks to @audioscavenger).
+- Settings: worktree commands no longer land in the wrong project, and a saved Git identity no longer reopens with old values (thanks to @IbrahimKhan12).
+- Scheduled tasks: slash commands run as commands in a project that's still starting up (thanks to @yangyaofei).
+- Goals: editing a goal as it completes no longer starts it again (thanks to @IbrahimKhan12).
+- Leads: an archived Lead no longer spends tokens on compaction (thanks to @IbrahimKhan12).
+- Leads: a Lead's digest no longer vanishes from its chat, and long answer options wrap on phones (thanks to @karimodm).
+- Waits: an agent waiting on a pull request says when the pull request can't be read (thanks to @yulia-ivashko).
+- Actions: an action in an isolated space or on another machine shows as running and stops when asked (thanks to @IbrahimKhan12).
+- Spaces: a project in a repository subfolder opens in the right folder (thanks to @IbrahimKhan12).
+- Browser: fewer sites block the built-in desktop browser as a bot (thanks to @AlexKutas).
+- Desktop: Save Image As no longer shows an error when its window closes first (thanks to @yulia-ivashko).
+- Tabs: dragging a session tab no longer scrolls the strip past its end (thanks to @Hayston1001).
+- Terminal: middle-click paste works in the web terminal on Linux (thanks to @adimalkar).
+- Search: the search index gives disk space back after you delete sessions (thanks to @BlueBlock).
+- Server: update checks no longer pause the server for a second (thanks to @IbrahimKhan12).
+
+### SDK
+
+- Trackers: read your own tracker's items from a panel with `host.tracker` (thanks to @pgquiles).
+- Trackers: an extension can keep a site per account, use its own service's sign-in, and report that an account needs attention (thanks to @pgquiles, @JosueGalRe).
+- Project Knowledge: extensions can read plans and todos (thanks to @Phototonic).
+- Models: extensions can ask the user to choose a model in the app's own picker (thanks to @yulia-ivashko).
+- Tool cards: open your extension's panel with `card.open` (thanks to @JosueGalRe).
+- Tool rows: highlight a tool's code with `inputCode` and hide the default preview with `hideInputPreview` (thanks to @mv2sa).
+- Links: `host.openUrl` opens app links whose schemes your manifest declares (thanks to @adimalkar).
+- Links: issue and pull request links opened with `host.openUrl` open in the Tracker (thanks to @yulia-ivashko).
+- Links: save durable app links on a session with `session-link`; the app asks before opening them (thanks to @luoweipeter).
+- Work Status: return a `summary` to keep a reading visible in a collapsed section (thanks to @mv2sa).
+
+### Misc
+
+- Bundled OpenCode updated to 2.5.1.
+- Classification: custom endpoints can use the Decisions API format (thanks to @SyuTingSong).
+- Connect links can carry the request headers your proxy needs (thanks to @comdata).
+
+## [2.9.1] - 2026-12-08
+
+### New
+
+- **Panel rail: dock the rail along the bottom edge.** Pick Bottom in Settings > General > Panel rail position to open panels under the chat, which helps on portrait monitors and narrow windows. Panels you moved by hand stay where you put them (thanks to @yulia-ivashko).
+- **Usage: keep a local usage history on the Usage page.** See daily or weekly totals across providers, models and projects, including cost estimates for providers that report none. Usage stays in the history after you delete a session, and checkouts of the same repository count as one project.
+- **Notifications: get notified when work looks done or the agent is waiting.** Turn on Work looks done and Waiting on you in Settings > Notifications, and turn off Agent completion if you only want those alerts (thanks to @yulia-ivashko).
+- Plans: run a saved plan on several models at once from its Implement menu, with separate worktrees and the plan's prompt already filled in (thanks to @yulia-ivashko).
+- Settings/Providers: check and renew a provider's OAuth sign-in from its row in Settings > Providers without adding a duplicate account (thanks to @yulia-ivashko).
+- Themes: built-in Linear Dark and Linear Light themes.
+- Pages: a Waiting for answers section lists every shared page still waiting on a recipient across all sessions, with actions to copy the link or PIN, make a new link, or stop waiting.
+- Projects: checkouts of the same Git repository share their notes, todos, plans, memory, personal setup and environment variables automatically.
+- VS Code: turn on Open Sessions In Editor Tabs in VS Code settings to open chats as editor tabs beside your code while the sidebar stays on the session list (thanks to @yulia-ivashko).
+- Chat: turn on Keep text between steps or Keep all steps open in Settings > Chat when you want step text and tool rows to stay expanded.
+
+### Improvements
+
+- **Chat: the view follows streaming replies again and opens at your first unread reply.** A sent prompt glides smoothly to the end while keeping the previous answer in view, and stops only at the top of a reply taller than the screen. Sessions with unread replies open at the start of the first unread one.
+- **Model picker: sortable provider rail and inline thinking levels.** Reorder providers along the icon rail, pick thinking levels inline without an extra menu, and use the same compact pickers in Settings.
+- Git: multi-repo workspaces indent files under each repository, add a repository switcher to the panel header, and let you filter Changes to the active repository.
+- Chat: clicking a file chip under a reply opens the file even after its changes have been committed (thanks to @yulia-ivashko).
+- Chat: pressing Stop while a steered message is waiting stops the current step and delivers that message right away (thanks to @yulia-ivashko).
+- Chat: Revert from here also removes empty folders and build output created by the agent (thanks to @yulia-ivashko).
+- Composer: a clock icon shows when your message will queue behind a running reply (thanks to @yulia-ivashko).
+- Chat: the expand arrow on Detailed rows is visible without hovering, and the cancel tool row shows what it stopped (thanks to @yulia-ivashko).
+- Spaces: provider grant dialogs explain when a host sign-in needs an API key, and report clearly when a host does not offer OpenCode Go.
+- Desktop: the recovery screen on a remote window lets you switch to another instance (thanks to @yulia-ivashko).
+- Desktop: the bundled OpenCode server includes ripgrep so agent searches work without a system install or first-run download.
+- Windows: agent chats pick up PowerShell 7 installed from the Microsoft Store (thanks to @yulia-ivashko).
+- CLI: update notices show how to run the update when npm needs administrator permissions (thanks to @yulia-ivashko).
+
+### Fixes
+
+- **Desktop: Windows shutdown or reboot no longer leaves a broken OpenChamber install behind.** Install-on-quit is skipped while the operating system is shutting down.
+- Desktop: the detached Context Panel no longer blinks when it sits over the main window on macOS (thanks to @yulia-ivashko).
+- Chat: Scroll to bottom keeps the end of a reply in view, and reports arriving mid-turn stay inside the running turn without jerking the scroll (thanks to @yulia-ivashko).
+- Chat: a page opened full screen no longer stays over the next session you switch to (thanks to @yulia-ivashko).
+- Chat: currency prices like `HK$158` stay plain text, and tildes stay visible in chat blocks (thanks to @yulia-ivashko).
+- Chat: shell permission prompts show the full multiline command with scroll fade, and answered permission cards stay closed (thanks to @yulia-ivashko).
+- Chat: long collapsed form answers stay on one line, and asked questions show in their row even when sent as text or a single item (thanks to @yulia-ivashko).
+- Chat: an old failed compaction no longer reappears below the newest reply after a reconnect (thanks to @yulia-ivashko).
+- Composer: the permission shield works with external OpenCode servers and explains when it is locked (thanks to @yulia-ivashko).
+- Composer: agent suggestions appear when you type `@` right after picking a skill (thanks to @yulia-ivashko).
+- Permissions: Safety net no longer holds commands that your permission rules already allow, and the permission shield works when the app is older than its server (thanks to @yulia-ivashko).
+- Usage: a session with subagents shows its full cost after a reload or partial load, DeepInfra balance subtracts usage since the last invoice, and Claude usage appears only when Claude is connected in OpenCode (thanks to @yulia-ivashko).
+- Accounts: a spare OpenCode Go key no longer fails with a workspace access error after hitting a usage limit (thanks to @yulia-ivashko).
+- Agents: agent tools work again after a reboot without failing with 401, and dispatching no longer stalls or drops answers once 200 idle sessions have reported back (thanks to @yulia-ivashko).
+- Agents: archived agents wake up when their lead sends work, and goals no longer hang on "Evaluating…" when a subagent stops (thanks to @yulia-ivashko).
+- Agents: `openchamber_report` no longer rejects longer summaries, and OpenChamber tools tell the agent which parameter was wrong (thanks to @yulia-ivashko).
+- Scheduled tasks: tasks run on time after the computer wakes from sleep, and a Once task keeps trying until its prompt reaches the session (thanks to @yulia-ivashko).
+- Sessions: old OpenCode 1.x sessions touched after moving to 2.x show up again, and updating from 2.8.2 no longer marks old sessions as just used (thanks to @yulia-ivashko).
+- Sidebar: archived child sessions are listed once, archived workflow agents stay hidden from the top level, and moving a session out of a worktree folder leaves that folder (thanks to @yulia-ivashko).
+- Worktrees: a failed worktree setup shows the error so it does not spin forever (thanks to @yulia-ivashko).
+- Git: reopening the Changes panel on a folder that lost its `.git` directory no longer crashes the app (thanks to @yulia-ivashko).
+- GitLab: issues and merge requests load on GitLab servers that report HTTP project URLs (thanks to @yulia-ivashko).
+- Mobile: paired phones stay on the relay when the server's LAN address points at an authenticating proxy, and the current connection card stays readable on Android (thanks to @yulia-ivashko).
+- Web: open tabs show a Reload banner when an update lands, and "Connect to this server" works through a tunnel (thanks to @yulia-ivashko).
+- Settings: agent edits made while a save is still running are no longer lost, settings save after clearing a default model by hand, tool switches say when a restart is needed, and the MCP sign-in paste field stays open after a disconnect (thanks to @yulia-ivashko).
+- UI: hover icons appear on Windows devices with touchscreens, extension status rows with many chips no longer cover neighbouring rows, dragging context rail icons stays on the rail, and session and Settings labels keep the tails of letters (thanks to @yulia-ivashko).
+- Translations: the Arabic label for the built-in browser displays cleanly (thanks to @yulia-ivashko).
+- Server: relay requests require a paired device token even when no UI password is set.
+- Server: OpenChamber keeps working when another app's prerelease OpenCode holds the shared service (thanks to @yulia-ivashko).
+
+### SDK
+
+- Services: `host.serviceRequest` accepts `bytes` (`Uint8Array`) and `responseType: "bytes"` to move files up to 64 MiB between a panel and its service in one call (thanks to @yulia-ivashko).
+
+### Misc
+
+- Bundled OpenCode updated to 2.4.6.
+- Electron updated to 45.6.1 (thanks to @yulia-ivashko).
+
 ## [2.9.0] - 2026-12-04
 
 ### New

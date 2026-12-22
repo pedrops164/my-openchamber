@@ -36,6 +36,7 @@ const createApp = ({
   openCodeVersion = '2.2.6',
   uid = 1000,
   openchamberDataDir = '/tmp/openchamber',
+  isHubCaller = async () => false,
 } = {}) => {
   const app = express();
   const dependencies = {
@@ -84,11 +85,23 @@ const createApp = ({
     getCachedZenModels: vi.fn(),
     desktopUpdater,
     getOpenCodeCompatibility: vi.fn(async () => ({ version: openCodeVersion })),
+    isHubCaller,
   };
 
   registerOpenChamberRoutes(app, dependencies);
   return { app, dependencies };
 };
+
+it.each([
+  [undefined, undefined, false],
+  [undefined, '1', true],
+  ['1', undefined, true],
+  ['1', '0', false],
+])('reports the tour preference for dev=%s, skip=%s', async (dev, skip, expected) => {
+  const environment = { OPENCHAMBER_ALLOW_DEV_ORIGINS: dev, OPENCHAMBER_SKIP_ONBOARDING: skip };
+  const { body } = await request(createApp({ environment }).app).get('/api/openchamber/enterprise-policy').expect(200);
+  expect(body.skipOnboarding).toBe(expected);
+});
 
 beforeEach(() => {
   packageManager.checkForUpdates.mockResolvedValue({
@@ -110,6 +123,37 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+describe('OpenChamber update requested by a paired hub', () => {
+  const fromHub = async (req) => req.headers.authorization === 'Bearer oc_client_hub';
+
+  it('checks without reporting usage', async () => {
+    const { app } = createApp({ storedOptions: { launchMode: 'daemon' }, isHubCaller: fromHub });
+    await request(app).get('/api/openchamber/update-check?appType=web&reportUsage=true').set('Authorization', 'Bearer oc_client_hub').expect(200);
+    expect(packageManager.checkForUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ reportUsage: false }));
+    await request(app).get('/api/openchamber/update-check?appType=web&reportUsage=true').expect(200);
+    expect(packageManager.checkForUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ reportUsage: true }));
+  });
+
+  it('refuses a hub in enterprise mode and keeps the local update', async () => {
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    try {
+      const { app } = createApp({ storedOptions: { launchMode: 'daemon' }, isHubCaller: fromHub });
+      for (const call of [
+        request(app).get('/api/openchamber/update-check?appType=web'),
+        request(app).post('/api/openchamber/update-install'),
+      ]) {
+        const answer = await call.set('Authorization', 'Bearer oc_client_hub').expect(403);
+        expect(answer.body.code).toBe('enterprise_mode');
+      }
+      expect(packageManager.checkForUpdates).not.toHaveBeenCalled();
+      expect(childProcess.spawn).not.toHaveBeenCalled();
+      await request(app).get('/api/openchamber/update-check?appType=web').expect(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 it('returns npm permission guidance before touching the previous update status or queuing an install', async () => {
@@ -193,6 +237,44 @@ describe('OpenChamber desktop host update route', () => {
       });
 
     expect(desktopUpdater.check).toHaveBeenCalledOnce();
+    expect(packageManager.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a desktop release ahead of npm', '2.9.1', '2.10.0'],
+    ['a Canary build', '2.10.0', '2.10.1-canary.20261219.64'],
+  ])('passes on %s offered by a host whose desktop app is closed, without asking npm', async (_name, currentVersion, version) => {
+    packageManager.checkForUpdates.mockResolvedValue({ available: false, currentVersion });
+    const desktopUpdater = {
+      check: vi.fn(async () => ({ available: true, currentVersion, version, installBlocked: 'desktop-host' })),
+      install: vi.fn(),
+      restart: vi.fn(),
+    };
+    const { app } = createApp({ environment: { OPENCHAMBER_RUNTIME: 'desktop' }, desktopUpdater });
+
+    await request(app).get('/api/openchamber/update-check?appType=web').expect(200, {
+      available: true,
+      currentVersion,
+      version,
+      installBlocked: 'desktop-host',
+      packageManager: 'electron',
+      updateOwner: 'electron-updater',
+    });
+    expect(packageManager.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('answers a failed desktop release lookup with an error, not with "up to date"', async () => {
+    const failure = 'Unable to check for updates (HTTP 504)';
+    const desktopUpdater = {
+      check: vi.fn(async () => { throw new Error(failure); }),
+      install: vi.fn(),
+      restart: vi.fn(),
+    };
+    const { app } = createApp({ environment: { OPENCHAMBER_RUNTIME: 'desktop' }, desktopUpdater });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request(app).get('/api/openchamber/update-check?appType=web').expect(500);
+    expect(response.body.error).toBe(failure);
     expect(packageManager.checkForUpdates).not.toHaveBeenCalled();
   });
 

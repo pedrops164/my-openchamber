@@ -34,8 +34,10 @@ Command modules implement user-facing commands and preserve output contracts acr
 - `commands-serve.ts`
   - Implements `openchamber serve`.
   - Owns OpenCode CLI checks, port resolution, log rotation, PID/instance registry writes, foreground/background server launch, startup summaries, and foreground shutdown behavior.
-  - The effective UI password is resolved before either launch path, so a password generated for `--ui-password` with no value is in the server environment before it spawns and in the instance state file that restart and status read.
+  - For `--ui-password` and environment passwords, the CLI resolves the value before launch. A password generated for `--ui-password` with no value reaches the server environment before it spawns and the instance state file that restart and status read.
+  - With `OPENCHAMBER_UI_PASSWORD_FILE`, the CLI hands the server only the path and leaves authentication validation to server startup. Daemon restart and update retain the absolute path in `launchEnv`, and status records that authentication is configured. The file contents never enter the instance state.
   - In `--quiet`, a generated password is result data: it is part of the one-line output as `<port> pass:<password>`, the same token form `status --quiet` uses. A configured password is never echoed. In foreground `--quiet` mode the server's stdout/stderr go to the log file so runtime output cannot pollute that line, and CLI output writes through a saved reference to the real stream. Human mode leaves stdout/stderr inherited and closes the log fd.
+  - For passwordless LAN, the foreground terminal shows the listener's warning. The daemon writes it to its log and reports the exposure in its readiness message, so the CLI can emit `UI_PASSWORD_MISSING` using the child's resolved authentication. Quiet terminal output suppresses the notice. Passwordless loopback keeps its CLI hint.
   - A server started from another OpenChamber's shell does not record `OPENCODE_BINARY` as injected, so a startup service enabled from that terminal keeps the same OpenCode binary.
 
 - `commands-lifecycle.ts`
@@ -43,6 +45,7 @@ Command modules implement user-facing commands and preserve output contracts acr
   - Owns lifecycle stop/restart semantics, desktop-managed port rejection, unmanaged instance shutdown attempts, PID/instance cleanup, and restart reuse of stored instance options.
   - A daemon's instance file keeps the launch settings it started with (`launchEnv`, `cli-launch-env.ts`): a fixed list of the binaries, folders and external OpenCode address and skip-start switch the server reads at start (`OPENCHAMBER_NODE_BINARY`, `OPENCODE_BINARY`, `OPENCHAMBER_DATA_DIR`, `OPENCODE_HOST`, `OPENCODE_SKIP_START` and the rest in that file). `OPENCODE_HOST` is saved as the scheme, host and port the server itself reads from it (`resolveOpenCodeEnvConfig`), so no user name or password reaches the file; every other setting is saved as it was. Inline config, `NODE_OPTIONS`, policy switches such as enterprise mode, and anything that can carry a secret stay out, since the file sits on disk. `restart` and `update` start each instance with exactly its saved set and give the shell its own values back afterwards, so `OPENCHAMBER_NODE_BINARY` survives a restart from a shell that lacks it, one the shell adds does not slip in, and one instance's settings never reach the next. On Windows the names match in any case, as Windows does. An instance file from an older release has no `launchEnv` and restarts with the shell's environment, as before.
   - `restart` of a foreground instance stops it and records success. A process manager (systemd, Docker) starts it again; calling `serve()` here would race the manager with a second copy.
+  - The account API and pages relay survive a daemon restart together. The saved relay is its HTTPS origin. A nonempty invalid relay stays disabled without saving the rejected URL.
 
 - `commands-status.ts`
   - Implements `openchamber status`.
@@ -79,11 +82,18 @@ Command modules implement user-facing commands and preserve output contracts acr
 - `commands-connect-url.ts`
   - Implements `openchamber connect-url`.
   - Finds or starts a local instance and prints the browser/connect URL according to the selected output mode.
-  - Emits a **pairing v2** link (`openchamber://connect?v=2&p=<base64url>`): it creates a one-time pairing session in the shared store (`client-pairing-sessions.json`) and encodes the pairing id + secret + transport candidates. The client redeems the secret over whichever candidate connects first (`/api/client-auth/pairing/redeem`). No standalone token is embedded — the QR itself is the single-use credential.
+  - Emits a **pairing v2** link (`openchamber://connect?v=2&p=<base64url>`): it creates a one-time pairing session in the shared store (`client-pairing-sessions.json`) and encodes the pairing id, secret and transport candidates. `--kind hub` includes the server id even for a direct-only link. The client redeems the secret over a reachable candidate (`/api/client-auth/pairing/redeem`).
   - `encodePairingConnectUrl` mirrors `encodePairingConnectionPayload` in `@openchamber/ui`, which the bin cannot import. Keep the two in sync: the payload is base64url JSON in the link query, so the one-time secret travels in the link, never the network.
   - The default form advertises the resolved server URL as a direct (`lan`/`tunnel`) candidate and adds the relay transport as a fallback candidate, so one link works on-LAN and off-network. Candidate priorities make the client prefer the direct route and try the relay last, mirroring the UI's "Anywhere" pairing. `--relay` adds the relay candidate even when the host relay is not up yet (the demand-driven lifecycle starts it); otherwise the relay rides along only when it is already enabled. A pairing session that carries a relay candidate is marked `usesRelay`, like the server route, so the lifecycle keeps the relay up while the link is pending.
   - A localhost server URL does not establish how the server is bound, and localhost can be intentional (including Windows-to-WSL forwarding), so the command warns about a localhost link instead of treating it as a misconfiguration.
   - The relay endpoint follows the administrator's pin (`pinnedRelayUrl`: policy file, then `OPENCHAMBER_RELAY_URL`) / the stored setting / the default, matching the running host; the host must be running with the relay enabled to serve the redeem over the tunnel.
+
+- `commands-host.ts`
+  - Implements `openchamber host`: turns this computer into a machine of the person's account. It makes sure a server runs here (as the startup service where the system has one, else in the background), then walks that server through device-code sign-in, key enrolment and the first sync, and ends with the logins that are not copied between machines and have to be repeated here.
+  - The steps run through the local server's own account routes, by the same `provisionWithAccount` a hub uses for another machine (`server/lib/machine-work/DOCUMENTATION.md`); the command owns only presentation in the four output modes.
+  - `--invite` takes the 12-character code or the `openchamber://join-account?…&c=<code>` link a device already in the account shows; with it the enrolment request is approved on that device without typing. Without it the command shows a code to approve, and confirms a match code interactively when it can prompt.
+  - A missing QR renderer is not an error: the link printed above the QR is enough.
+  - The command refuses to start when the build has no account service (`resolveAccountApiUrl`), and `showHelp` lists `host` only then.
 
 - `commands-update.ts`
   - Implements `openchamber update`.
@@ -99,6 +109,7 @@ Command modules implement user-facing commands and preserve output contracts acr
   - Implements `openchamber tunnel` and its subcommands: `profile`, `providers`, `ready`, `doctor`, `status`, `start`, `stop`, and `completion`.
   - Owns tunnel-specific command flow, interactive prompt decisions, managed-local/managed-remote startup, QR display rules, tunnel start/stop API calls, and tunnel profile command handling.
   - A public tunnel refuses an instance without a UI password, so an instance this command starts gets a generated one and shows it once. `--ui-password` cannot change a server that is already running, so an existing passwordless instance is a loud error carrying the stop/retry command.
+  - When `OPENCHAMBER_UI_PASSWORD_FILE` is set, tunnel auto-start stops before launching a server. A generated password would lose to the file and could not authenticate the tunnel request. Serve first, then start the tunnel from a signed-in UI session.
   - The spinner is cleared rather than completed before the structured success output, so a started tunnel produces one `Tunnel started` report.
   - Receives `serveCommand` and `stopCommand` by dependency injection. Do not reach back into `cli.js` command globals from this module.
 
@@ -111,6 +122,12 @@ These modules hold reusable, non-presentational logic for commands.
   - `COMMAND_OWNED_FLAGS` lists flags only one family of commands reads (schedule, session, tunnel, logs). Such a flag on any other command is an `Unknown option for <command>` error in every output mode instead of being ignored; global and shared flags are not listed and stay accepted everywhere. Add a new command-specific flag there.
   - `--port` accepts a leading `-` (`-p -1`) so an out-of-range value reaches the range check and reports a clear error instead of `Unknown option`. `--daemon` stays accepted as a no-op because daemon mode is the default and older clients still pass it.
   - An inline empty `--target-session=` (an empty shell variable) is missing like a bare flag and must not consume the next word as the target.
+
+- `cli-args-host.ts`
+  - The `host` command's flags (`--invite`, `--first-sync`, `--no-startup`) and its line in the main help. `cli-args.ts` parses them and lists them in `COMMAND_OWNED_FLAGS` as owned by `host`.
+
+- `cli-help.ts`
+  - Help text of `startup`, `host` and `connect-url`, kept out of `cli-args.ts` so the parser file stays within its size limit.
 
 - `cli-errors.ts`
   - CLI exit codes and typed tunnel CLI errors.
@@ -187,6 +204,7 @@ These modules hold reusable, non-presentational logic for commands.
   - launchd prints no `PID` key while a job is not running, so a missing key means the service is not running, not an unknown state.
   - On Linux, `startup enable` restarts the unit after rewriting it. `enable --now` leaves a running service alone, so it kept the old unit and release while reporting `service active` (#5793). macOS already reloads the agent with `kickstart -k`.
   - `startup enable` reports systemd lingering from `loginctl show-user <user> -p Linger`. A `--user` service stops at logout without lingering, so the command warns that it may not survive logout. An unknown state (no username, no `loginctl`, odd output) is reported as unknown, never as off.
+  - The Linux unit sets `OOMPolicy=continue`. With the default `stop`, systemd ends the whole unit when the kernel kills one process in it. A runaway build started by an agent then stops the server, OpenCode and every running session, and `Restart=always` starts the server again five seconds later. With `continue` only the process the kernel picked dies. A systemd older than 243 ignores the key with a warning and the unit still loads.
   - The macOS LaunchAgent leaves `ProcessType` unset so launchd does not force the managed OpenCode child into background-tier scheduling. Re-running `startup enable` replaces an existing plist.
   - The environment snapshot drops the variables a running OpenChamber put into the enabling shell, read from the `OPENCHAMBER_INJECTED_ENV` record (`server/lib/injected-env.js`), so a service enabled from the desktop app's terminal or an agent's shell does not inherit that instance's runtime flags, UI password, or managed OpenCode password (#4604). The user's own exports, `OPENCODE_HOST` included, still carry over. `cli-args.js` applies the same record to the `OPENCHAMBER_UI_PASSWORD` default. Shell and session variables (`PS1`-style prompts, `TERM`, `PWD`, virtualenv and conda state) are implementation details, not app configuration, so the snapshot drops them too. On Linux it also drops login-session, process-manager, input-method, and documented terminal instance variables. It matches terminal variables by exact name so user settings such as `KITTY_CONFIG_DIRECTORY` carry over.
   - The snapshot never holds `PATH`. The service starts with the platform default, and the server puts the login shell's `PATH` in front at start (`server/lib/opencode/env-runtime.js`), so a toolchain the user installed or removed after `startup enable` shows up in the terminal and agent commands. A saved `PATH` stayed in every child's `PATH` long after its folders were gone, and when the login-shell probe failed it was the whole `PATH`. A user who needs a fixed `PATH` entry for the service sets it as a user variable in Environment settings. The OpenCode check in `../cli.js` runs before the server, so when `opencode` is not on the default `PATH` (a saved `OPENCODE_BINARY` that moved, or none saved) it applies the login shell's environment and looks again.

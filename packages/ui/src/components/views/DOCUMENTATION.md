@@ -144,7 +144,9 @@ stores own durable state and shared caches.
   same status key without flashing through a remote-less loading state.
 - Branch-scope coercion waits for confirmed unavailability. Null status before
   the first request is unknown even if its loading flag is false; metadata retry
-  exhaustion and settled missing bases end resolution without an endless spinner.
+  exhaustion ends resolution. On a checked-out branch, an explicit Branch
+  selection stays open when a usable base can be chosen, since falling back
+  would hide the base picker.
 - Bounded metadata retries advance only on external request-state transitions.
   Attempt counters and inline starter functions cannot retrigger the effect;
   changing directories resets exhaustion in the first render.
@@ -160,6 +162,18 @@ stores own durable state and shared caches.
   pending for retry; metadata comparison tolerates sub-millisecond mtime jitter.
 
 ## Decisions
+
+### Why a plan's run opens the multi-run composer and not its own dialog
+
+Implement's "Run on several models" puts the plan's Implement prompt and
+instructions into the ordinary multi-run composer, in the plan's project, with
+worktrees on. A dialog that launched `createMultiRun` directly would need its
+own model, variant, fusion and setup pickers, a second launcher to keep in step
+with the first. Through the composer the run gets every option a regular run
+has, and the text the lanes receive is visible before launch. The instructions
+travel as typed text rather than a hidden part, so they are also the run's
+title source, the goal objective, and what "Ask another model" replays to a lane
+added later. Phones get no item, since launching a run is off there.
 
 ### Why archive rows mount in batches and not a virtual list
 
@@ -448,8 +462,15 @@ one at a time while the bar is open, but on the local scopes the first one asks
 answer while their revision holds; a failed batch, a path it leaves out, or a
 runtime without `getGitDiffs` (VS Code) falls back to the file's own read. The
 batch reader forgets a rejected request so the next read can retry it. The
-range and turn scopes already hold their diffs and read nothing new. While
-files are still being read the total reads `12+`. The active match is followed by what it
+range and turn scopes already hold their diffs and read nothing new.
+
+Find keeps the fetched context when ignoring whitespace in an expanded file.
+It searches whitespace-only pairs as context, using each side's own line and
+character positions. A file revision or context-mode change removes stale
+matches immediately, and a read invalidated by that change cannot publish
+results even if the same context mode is selected again.
+
+While files are still being read the total reads `12+`. The active match is followed by what it
 points at, so a file landing or re-read ahead of it does not move the view. A read that fails is counted in the bar
 and read again the next time the bar opens, so one unreadable file never turns
 into a silent zero. A file Git no longer has, or a folder it keeps as one row,
@@ -1032,8 +1053,8 @@ joined, not repeated: a session's subsessions come back one by one, and each
 would start it. Deleting an archive for good deletes only its sessions still in
 the archive that no other archive of the project holds.
 
-A right-click on a desktop row opens a menu of three items named as in the
-sidebar: Copy session ID, Restore where the row offers it, and Delete. The
+A right-click on a desktop row opens a menu named as in the sidebar: Copy
+session ID, Copy session link, Restore where the row offers it, and Delete. The
 session ID is otherwise reachable only by opening the session.
 
 The phone shows the same page in one column: the groups are a row of chips
@@ -1100,7 +1121,24 @@ ask for the two versions apart from their patches: `useGitComparison.fetchVersio
 reads them from `GET /api/git/range-file-versions` or from the change request
 route with `binary=true`. A provider that ignores the flag, as an extension
 provider may, answers text that is no data URL, and the diff keeps the binary
-placeholder.
+placeholder. A changed image in a branch, commit or pull request comparison takes
+the same route: its patch only says the files differ, so `useDiffViewComparisons`
+asks `fetchVersions` for it and shows both versions, as the working tree does
+through `getFileDiff`. An image keeps its patch when the read fails or a side is
+missing that its status (`A`, `D`) does not explain; an office document without a
+`data:` URL keeps the placeholder. The routes that label
+stored bytes `application/octet-stream` get the image's media type back in the
+app, which an SVG needs to draw.
+
+### Why a pull request's images are matched by blob id and not by head SHA
+
+The patch and the versions are two reads, and the pull request can move between
+them. Not every provider names the head its patch was cut from, but a Git patch
+names both blobs on its `index` line, and `/api/walkthrough/pr-file` answers the
+blob ids of the bytes it read. `fetchVersions` refuses an image whose ids differ,
+and the diff keeps the patch. GitLab's rebuilt patch has no `index` line, so its
+images stay on the patch. An SVG left on its text patch refuses to expand collapsed
+context in a pull request: the full text is a later read nothing ties to that patch.
 
 ## What a surface does while its zone animates
 

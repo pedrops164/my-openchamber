@@ -272,3 +272,52 @@ test('a row draws the record the session store holds now, not the one its struct
   await act(async () => useGlobalSessionsStore.setState({ entityById: new Map([[live.id, { ...live, title: 'Add the reset form' }]]) }));
   expect(host.textContent).toContain('Add the reset form');
 });
+
+test('a one-line row in a zone of a session on another machine carries the machine mark, named, where a lead icon sits', async () => {
+  await render(rowProps({
+    renderContext: 'mixed-compact',
+    secondaryMeta: { projectLabel: 'mh-proj', machineName: 'island-sideboard', place: 'machine' },
+  }, '/nodes/f0f00f5875a1/home/exedev/mh-proj'));
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  expect(mark).not.toBeNull();
+  expect(host.textContent?.indexOf('Add the login form')).toBeGreaterThan(-1);
+  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test('a detailed row of a session on another machine reads like the local row: machine mark, project, then the branch the machine reports', async () => {
+  const directory = '/nodes/f0f00f5875a1/home/exedev/mh-proj';
+  useGitStore.setState({ directories: new Map([[directory, onBranch('feature/login')]]) });
+  await render(rowProps({
+    renderContext: 'timeline-mixed',
+    detailed: true,
+    secondaryMeta: { projectLabel: 'mh-proj', machineName: 'island-sideboard', place: 'machine' },
+  }, directory));
+  expect(host.textContent).toContain('feature/login');
+  expect(host.textContent).not.toContain('island-sideboard');
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  expect(mark).not.toBeNull();
+  const branch = Array.from(host.querySelectorAll('span')).find((node) => node.textContent === 'feature/login');
+  expect(mark?.compareDocumentPosition(branch ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test('a parent lead row of a session on another machine reads lead, machine, title, as a work row does, with the chevron over the lead', async () => {
+  const props = rowProps({ secondaryMeta: { machineName: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
+  const session = { ...props.node.session, metadata: { openchamber: { lead: { at: 1 } } } };
+  const child = { ...props.node.session, id: 'ses_child', parentID: 'ses_row', title: 'Review' };
+  await render({ ...props, node: { ...props.node, session, children: [{ session: child, children: [], worktree: null }] } });
+  const chevron = host.querySelector('[aria-expanded]');
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  const lead = host.querySelector('[aria-label="Lead"]');
+  const title = host.querySelector('.oc-title-rest');
+  expect(chevron).not.toBeNull();
+  expect(mark).not.toBeNull();
+  expect(lead).not.toBeNull();
+  expect(host.textContent).not.toContain('island-sideboard');
+  // The chevron shares the slot with the first mark instead of standing in front of it.
+  expect(chevron?.parentElement?.parentElement?.contains(lead ?? null)).toBe(true);
+  expect(lead?.compareDocumentPosition(mark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(mark?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // Inside the row's main button the whole-row tooltip and the hover actions cover the mark.
+  expect(mark?.closest('[data-session-row-main]')).toBeNull();
+});
+

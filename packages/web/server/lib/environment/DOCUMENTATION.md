@@ -39,9 +39,17 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
 - `store.ts`: `<dataDir>/environment.json`, mode 0600, written atomically and
   by one writer at a time in this process. A write goes to a temporary file
   and is renamed, which keeps that file's mode, so a wider file left by an
-  older version becomes 0600. Project ids are path-derived
-  (`path_<base64url>`, `path_sha256_<hex>`); the id pattern also keeps
-  `__proto__` out of the projects record. The parsed document stays in
+  older version becomes 0600. A project's entry is keyed by its identity id
+  (`storageIdOf`, `../project-identity`): `git_<hex>` for a repository, so
+  every checkout of it shares the variables, secrets and command, or the
+  path-derived project id (`path_<base64url>`, `path_sha256_<hex>`) for a
+  folder without a remote. Callers keep passing the project id. A save
+  through one checkout drops the command output kept for every checkout of
+  that identity (`projectIdsSharing`). `adoptProject` moves an entry to
+  another key when a project's identity changes, the target's value winning
+  a clash; a joined entry over the variable limits is refused, so the
+  source entry stays under its old key and the identity module keeps the move
+  pending. The id pattern also keeps `__proto__` out of the projects record. The parsed document stays in
   memory because Git reads it on every command, polling included. This
   module is the file's only writer, and a failed read is not kept and is
   retried on the next call. A file that exists but cannot be read or parsed
@@ -118,6 +126,9 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   Saving or removing the user-level `CLAUDE_CONFIG_DIR` announces
   `openchamber:quota-credentials-changed` without any environment values, only
   when the effective home `forClaudeQuota()` resolves differs after the save.
+  `/api/environment/claude-sign-in` answers the command that signs in to the
+  Claude home OpenCode uses (`claude-sign-in.ts`), or `null` when a terminal here
+  cannot reach it. Enterprise mode uses the same `forClaudeQuota()` rule.
 
 ## Who receives what
 
@@ -190,6 +201,10 @@ token, PATH entries it needs) are applied after the user's variables and win.
 | VS Code | No OpenChamber server: both Settings sections are hidden and nothing is applied to the processes the extension host starts. |
 
 ## Decisions
+
+### Sync imports by storage identity
+
+`importVariable` checks the current entry and writes the replacement under the environment write queue. It updates one named variable and secret without changing commands, agent settings or other names. `readSyncEntries` reads the file again so a malformed file cannot look like empty data. `subscribeChanges` reports published writes and identifies Settings edits.
 
 ### Why the managed hook uses the Store alias
 

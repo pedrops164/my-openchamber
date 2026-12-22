@@ -2,15 +2,17 @@ import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerPreferences } from './useComposerPreferences';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
-import { useInputStore, type ComposerAddress } from '@/sync/input-store';
+import type { ComposerAddress } from '@/sync/composer-address';
+import { useInputStore } from '@/sync/input-store';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useAnnotationScreenshots } from '@/hooks/useAnnotationScreenshots';
 import { useMobileCommentComposerController } from '../../composer/comment/MobileCommentComposerContext';
+import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
 
 type Dependencies = {
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'btwComposerSessionId' | 'currentSessionId' | 'newSessionDraftOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'activeRuntimeKey' | 'chatDraftIdentity'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'btwComposerSessionId' | 'currentSessionId' | 'newSessionDraftOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'snippetDirectory'>;
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
 };
@@ -21,12 +23,14 @@ export function useComposerInlineContext({
     const {
         isBtwActive, btwComposerSessionId, currentSessionId, newSessionDraftOpen,
         currentSessionDirectoryForSync, currentDirectory, attachedFiles, activeRuntimeKey,
-        chatDraftIdentity,
+        chatDraftIdentity, snippetDirectory,
     } = sessionScope;
     const { columnPinned } = column;
     const { isMobile } = preferences;
 
-    const inlineDraftSessionKey = isBtwActive ? btwComposerSessionId ?? '' : currentSessionId ?? (newSessionDraftOpen ? 'draft' : '');
+    const editorDraftId = getVSCodeBootstrapConfig()?.editorDraftId;
+    const draftSessionKey = editorDraftId ? chatDraftIdentity?.sessionId ?? 'draft' : 'draft';
+    const inlineDraftSessionKey = isBtwActive ? btwComposerSessionId ?? '' : currentSessionId ?? (newSessionDraftOpen ? draftSessionKey : '');
 
     const inlineDraftDirectory = currentSessionDirectoryForSync ?? currentDirectory;
 
@@ -51,8 +55,8 @@ export function useComposerInlineContext({
     useAnnotationScreenshots(inlineDraftKey, attachedFiles, chatDraftIdentity);
 
     const composerAddress = React.useMemo<ComposerAddress | null>(
-        () => ({ inline: inlineDraftTarget, attachments: chatDraftIdentity }),
-        [chatDraftIdentity, inlineDraftTarget],
+        () => ({ inline: inlineDraftTarget, attachments: chatDraftIdentity, snippetDirectory }),
+        [chatDraftIdentity, inlineDraftTarget, snippetDirectory],
     );
 
     React.useLayoutEffect(() => {

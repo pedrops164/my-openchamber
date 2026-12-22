@@ -12,10 +12,11 @@ const { ParityHarness, parityHtml } = await import('../testing/parity');
 const { RowView } = await import('./rowView');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
 const { createLiveTailStore } = await import('../../../timeline/liveTailStore');
-const { keepCommandSubagentReports } = await import('@/lib/opencode/subagent-run');
+const { projectSubagentHistory } = await import('@/lib/opencode/subagent-run');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useChildStoreManager } = await import('@/sync/directory-sync-hooks');
+const { parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 await loadMarkdownRendererModule();
 
@@ -45,7 +46,9 @@ const user: ChatMessageEntry = {
 };
 const subagent = synthetic('subagent', { source: 'subagent', childID: 'child', state: 'completed', agent: 'explore' });
 const called = synthetic('called', subagent.metadata);
-keepCommandSubagentReports([{
+const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
+const studioMarks = parseNodeMarks([{ ...STUDIO, state: 'complete', reach: 'online' }]) ?? [];
+projectSubagentHistory([{
     info: { id: 'answer', role: 'assistant', sessionID, time, agent: 'build', modelID: 'model', providerID: 'provider', finish: 'stop' },
     parts: [{ type: 'tool', tool: 'subagent', id: 'tool', callID: 'tool', sessionID, messageID: 'answer', state: {
         status: 'completed', input: {}, output: '', time: { start: time.created, end: time.completed }, metadata: { sessionID: 'child' },
@@ -85,10 +88,12 @@ const cases: [string, Message][] = [
 let harness: InstanceType<typeof ParityHarness>;
 let view: InstanceType<typeof RowView>;
 const settings = useUIStore.getState();
+const nodes = useNodesStore.getState();
 
 afterEach(async () => {
     view?.dispose();
     await harness?.dispose();
+    useNodesStore.setState(nodes, true);
     useUIStore.setState({ isMobile: settings.isMobile, expandReasoningWhileStreaming: settings.expandReasoningWhileStreaming });
 });
 afterAll(async () => { await dom.restore(); });
@@ -136,6 +141,7 @@ for (const [name, info] of cases) {
     for (const inTurn of [false, true]) {
         test(`${name} ${inTurn ? 'in a turn' : 'as the first row'}`, async () => {
             useUIStore.setState({ isMobile: false, expandReasoningWhileStreaming: false });
+            if (name === 'dispatched session') useNodesStore.getState().applyMarks(studioMarks);
             const now = Date.now;
             Date.now = () => time.completed;
             try {
@@ -193,16 +199,30 @@ test('a subagent run reverts and forks from its row, with the actions each surfa
     expect(actions().map((button) => button.dataset.rowTooltip)).toEqual([
         context.i18n.t('chat.messageBody.actions.revert'), context.i18n.t('chat.messageBody.actions.fork'),
     ]);
-    const calls: string[][] = [];
+    expect(actions()[0].disabled).toBe(true);
+    const calls: unknown[][] = [];
     const { revertToMessage, forkFromMessage } = useSessionUIStore.getState();
     useSessionUIStore.setState({
         revertToMessage: async (...args) => { calls.push(['revert', ...args]); return { filesUnchanged: true }; },
         forkFromMessage: async (...args) => { calls.push(['fork', ...args]); },
     });
     try {
-        await harness.commit(() => actions().forEach((button) => button.click()));
+        await harness.commit(() => view.update(row, env, { ...context, conversationOnlyRewind: true }));
+        await harness.commit(() => actions()[0].click());
+        const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        expect(items.map((item) => item.textContent)).toEqual(['Rewind conversation only', 'Rewind conversation and files']);
+        expect(calls).toEqual([]);
+        await harness.commit(() => items[0].click());
+        await harness.commit(() => view.update(row, env, { ...context, conversationOnlyRewind: false }));
+        expect(actions()[0].hasAttribute('aria-haspopup')).toBe(false);
+        await harness.commit(() => actions()[0].click());
+        await harness.commit(() => actions()[1].click());
     } finally { useSessionUIStore.setState({ revertToMessage, forkFromMessage }); }
-    expect(calls).toEqual([['revert', sessionID, 'subagent'], ['fork', sessionID, 'subagent']]);
+    expect(calls).toEqual([
+        ['revert', sessionID, 'subagent', { files: false }],
+        ['revert', sessionID, 'subagent', { files: true }],
+        ['fork', sessionID, 'subagent'],
+    ]);
     // Pointer devices lay the actions over the end of the line; a phone keeps them as a row below it.
     expect(actions()[0].parentElement?.classList.contains('absolute')).toBe(true);
     await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, mobile: true } }));
@@ -226,6 +246,29 @@ for (const { label, status, output, truncated, shown, hidden } of [
         expect(harness.native.textContent).toContain('sudo true');
         expect(harness.native.textContent).toContain(shown);
         if (hidden) expect(harness.native.textContent).not.toContain(hidden);
+    });
+}
+
+const dispatchedResult = (origin: typeof STUDIO | undefined, chosenByAuto: boolean) => synthetic('dispatched', {
+    source: 'openchamber-session', sessionID: 'child', state: 'completed', title: 'README heading',
+    ...(origin ? { origin } : {}), ...(chosenByAuto ? { chosenByAuto } : {}),
+});
+
+for (const { origin, auto, place } of [
+    { origin: STUDIO, auto: false, place: 'on studio' },
+    { origin: undefined, auto: false, place: undefined },
+    { origin: STUDIO, auto: true, place: 'Least busy machine: studio' },
+    { origin: undefined, auto: true, place: 'Least busy machine: this computer' },
+] as const) {
+    test(`a dispatched result ${place ? `shows "${place}"` : 'shows no place'} beside its title only when the hub has machines`, async () => {
+        const result = firstRow(dispatchedResult(origin, auto), true);
+        await draw(result);
+        if (place) expect(harness.native.textContent).not.toContain(place);
+        await act(async () => useNodesStore.getState().applyMarks(studioMarks));
+        await harness.commit(() => view.update(result, env, harness.context()));
+        const shown = harness.native.textContent ?? '';
+        if (place) expect(shown).toContain(place);
+        else expect(shown).not.toContain('on this computer');
     });
 }
 

@@ -4,7 +4,6 @@ import { SessionSidebar } from '@/components/session/SessionSidebar';
 import { SessionDialogs } from '@/components/session/SessionDialogs';
 import { ChatView } from '@/components/views/ChatView';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { openSession } from '@/lib/router/openSessionFromRoute';
 import { useViewportStore } from '@/sync/viewport-store';
 import { useSessions, useDirectorySync, useSessionMessages, useSessionMessagesResolved } from '@/sync/sync-context';
 import { useSubagentCostRollup } from '@/components/chat/work-status/useSubagentCostRollup';
@@ -24,11 +23,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useChatViewReveal } from '@/hooks/useChatViewReveal';
-import { getVSCodeBootstrapConfig, getVSCodeBootstrapWorkspaceFolder } from '@/lib/vscodeBootstrap';
+import { getVSCodeBootstrapConfig, sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useKeybinds } from '@/hooks/useKeybind';
+import { useWorkStatusToggle } from './useWorkStatusToggle';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useI18n } from '@/lib/i18n';
@@ -41,10 +41,12 @@ import { useSessionListSync } from '@/components/session/sidebar/list/useSession
 import { RunOverview } from '@/components/multirun/RunOverview';
 import { RunAutoFusion } from '@/lib/multirun/autoFusion';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
-import { beginLayoutAnimation, LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { useLayoutAnimationOnChange } from '@/hooks/useLayoutAnimationOnChange';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { setChatCovered, setWorkStatusHost, useRightSlotStore } from './rightSlot';
 import { useVSCodeSidebarResize } from './useVSCodeSidebarResize';
+import { useVSCodeInitialSession } from './useVSCodeInitialSession';
 
 const EXPANDED_LAYOUT_THRESHOLD = 280 + 520;
 
@@ -54,33 +56,9 @@ export const VSCodeLayout: React.FC = () => {
   const { t } = useI18n();
   const runtimeApis = useRuntimeAPIs();
   useUpdatePolling();
+  const showSessionsOnly = sidebarOpensVSCodeSessionTabs();
 
-  const viewMode = React.useMemo<'sidebar' | 'editor'>(() => {
-    const configured =
-      typeof window !== 'undefined'
-        ? (window as unknown as { __VSCODE_CONFIG__?: { viewMode?: unknown } }).__VSCODE_CONFIG__?.viewMode
-        : null;
-    return configured === 'editor' ? 'editor' : 'sidebar';
-  }, []);
-
-  const initialSessionId = React.useMemo<string | null>(() => {
-    const configured =
-      typeof window !== 'undefined'
-        ? (window as unknown as { __VSCODE_CONFIG__?: { initialSessionId?: unknown } }).__VSCODE_CONFIG__?.initialSessionId
-        : null;
-    if (typeof configured === 'string' && configured.trim().length > 0) {
-      return configured.trim();
-    }
-    return null;
-  }, []);
-
-  const initialParallelComposer = React.useMemo<boolean>(() => getVSCodeBootstrapConfig()?.initialComposer === 'parallel', []);
-
-  const bootstrapWorkspaceFolder = React.useMemo<string | null>(() => {
-    return getVSCodeBootstrapWorkspaceFolder();
-  }, []);
-
-  const hasAppliedInitialSession = React.useRef(false);
+  const viewMode = getVSCodeBootstrapConfig()?.viewMode === 'editor' ? 'editor' : 'sidebar';
 
   const bootDraftOpen = React.useMemo(() => {
     try {
@@ -118,18 +96,6 @@ export const VSCodeLayout: React.FC = () => {
       return state.session.find((session) => session.id === currentSessionId)?.title || null;
     }, [currentSessionId]),
   );
-  const initialGlobalSessionDirectory = useGlobalSessionsStore((state) => {
-    const session = initialSessionId ? state.entityById.get(initialSessionId) : null;
-    return session ? resolveGlobalSessionDirectory(session) : null;
-  });
-  const initialLocalSessionDirectory = useDirectorySync(
-    React.useCallback((state) => {
-      const session = state.session.find((session) => session.id === initialSessionId);
-      return session ? resolveGlobalSessionDirectory(session) : null;
-    }, [initialSessionId]),
-  );
-  const initialSessionDirectory = initialGlobalSessionDirectory ?? initialLocalSessionDirectory;
-
   const activeSessionTitle = currentSessionId
     ? activeSessionTitleValue || t('vscodeLayout.title.sessionFallback')
     : null;
@@ -149,7 +115,6 @@ export const VSCodeLayout: React.FC = () => {
     }
     return false;
   });
-  const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
   const [connectionStatus, setConnectionStatus] = React.useState<'connecting' | 'connected' | 'error' | 'disconnected'>(
     () => (typeof window !== 'undefined'
       ? (window as { __OPENCHAMBER_CONNECTION__?: { status?: string } }).__OPENCHAMBER_CONNECTION__?.status as
@@ -170,12 +135,12 @@ export const VSCodeLayout: React.FC = () => {
 
   React.useEffect(() => {
     const vscodeApi = runtimeApis.vscode;
-    if (!vscodeApi) {
+    if (!vscodeApi || showSessionsOnly) {
       return;
     }
 
     void vscodeApi.executeCommand('openchamber.setActiveSession', currentSessionId, activeSessionTitle);
-  }, [activeSessionTitle, currentSessionId, runtimeApis.vscode]);
+  }, [activeSessionTitle, currentSessionId, runtimeApis.vscode, showSessionsOnly]);
 
   React.useEffect(() => {
     if (viewMode !== 'editor' || !currentSessionId || !activeSessionTitle) {
@@ -400,31 +365,7 @@ export const VSCodeLayout: React.FC = () => {
     void runBootstrap();
   }, [connectionStatus, configInitialized, hasInitializedOnce, initializeConfig, isInitializing]);
 
-  React.useEffect(() => {
-    if (viewMode !== 'editor') {
-      return;
-    }
-    if (hasAppliedInitialSession.current) {
-      return;
-    }
-    if (!hasInitializedOnce || connectionStatus !== 'connected') {
-      return;
-    }
-
-    if (!initialSessionId) {
-      hasAppliedInitialSession.current = true;
-      openNewSessionDraft({ automatic: true, directoryOverride: bootstrapWorkspaceFolder });
-      if (initialParallelComposer) useUIStore.getState().requestParallelComposer();
-      return;
-    }
-
-    if (!initialSessionDirectory) {
-      return;
-    }
-
-    hasAppliedInitialSession.current = true;
-    void openSession(initialSessionId, { directory: initialSessionDirectory });
-  }, [bootstrapWorkspaceFolder, connectionStatus, hasInitializedOnce, initialParallelComposer, initialSessionDirectory, initialSessionId, openNewSessionDraft, viewMode]);
+  useVSCodeInitialSession(viewMode === 'editor' && hasInitializedOnce && connectionStatus === 'connected');
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -445,13 +386,31 @@ export const VSCodeLayout: React.FC = () => {
   const usesExpandedLayout = containerWidth >= EXPANDED_LAYOUT_THRESHOLD;
 
   React.useEffect(() => {
-    if (usesExpandedLayout && currentView === 'sessions' && viewMode === 'sidebar') {
+    if (usesExpandedLayout && currentView === 'sessions' && viewMode === 'sidebar' && !showSessionsOnly) {
       setCurrentView('chat');
     }
-  }, [usesExpandedLayout, currentView, viewMode]);
+  }, [usesExpandedLayout, currentView, viewMode, showSessionsOnly]);
 
   useSessionListSync({ isVSCode: true });
   useTerminalSessionKeepalive();
+
+  const sessionsList = (
+    <div className="flex flex-col h-full">
+      <VSCodeHeader
+        title={t('vscodeLayout.title.sessions')}
+        onArchiveAll={handleArchiveAll}
+        borderless
+      />
+      <div className="flex-1 overflow-hidden">
+        <SessionSidebar
+          mobileVariant
+          allowReselect
+          onSessionSelected={showSessionsOnly ? undefined : handleSessionSelected}
+          hideDirectoryControls
+        />
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -466,7 +425,7 @@ export const VSCodeLayout: React.FC = () => {
           />
           <VSCodeChatArea active={!runOverviewKey} />
         </div>
-      ) : usesExpandedLayout ? (
+      ) : showSessionsOnly ? sessionsList : usesExpandedLayout ? (
         <div className="flex h-full">
           {sessionsSidebarOpen ? (
             <div
@@ -510,23 +469,7 @@ export const VSCodeLayout: React.FC = () => {
         </div>
       ) : (
         <>
-          {currentView === 'sessions' ? (
-            <div className="flex flex-col h-full">
-              <VSCodeHeader
-                title={t('vscodeLayout.title.sessions')}
-                onArchiveAll={handleArchiveAll}
-                borderless
-              />
-              <div className="flex-1 overflow-hidden">
-                <SessionSidebar
-                  mobileVariant
-                  allowReselect
-                  onSessionSelected={handleSessionSelected}
-                  hideDirectoryControls
-                />
-              </div>
-            </div>
-          ) : null}
+          {currentView === 'sessions' ? sessionsList : null}
           <div className={cn('flex flex-col h-full', currentView !== 'chat' && 'hidden')}>
             <VSCodeHeader
               title={chatTitle}
@@ -557,12 +500,7 @@ const VSCodeChatArea: React.FC<{ active: boolean }> = ({ active }) => {
     return () => setChatCovered(false);
   }, [runOverviewOpen]);
   const column = reserved && !runOverviewOpen;
-  const columnRef = React.useRef(column);
-  React.useLayoutEffect(() => {
-    if (columnRef.current === column) return;
-    columnRef.current = column;
-    beginLayoutAnimation(layoutAnimationMs);
-  }, [column, layoutAnimationMs]);
+  useLayoutAnimationOnChange(column, layoutAnimationMs);
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden" data-chat-area="true">
@@ -613,20 +551,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
   const { totalCost: sessionTotalCost } = useSubagentCostRollup(currentSessionId ?? null);
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
   const currentSessionMessagesResolved = useSessionMessagesResolved(currentSessionId ?? '');
-  const workStatusPanelEnabled = useUIStore((state) => state.workStatusPanelEnabled);
-  const setWorkStatusPanelEnabled = useUIStore((state) => state.setWorkStatusPanelEnabled);
-  const workStatusPanelFits = useUIStore((state) => state.workStatusPanelFits);
-  const workStatusOverlayOpen = useUIStore((state) => state.workStatusOverlayOpen);
-  const setWorkStatusOverlayOpen = useUIStore((state) => state.setWorkStatusOverlayOpen);
-  const workStatusOverlayForm = workStatusPanelEnabled && !workStatusPanelFits;
-  const workStatusToggleActive = workStatusOverlayForm ? workStatusOverlayOpen : workStatusPanelEnabled;
-  const handleWorkStatusToggle = () => {
-    if (workStatusOverlayForm) setWorkStatusOverlayOpen(!workStatusOverlayOpen);
-    else setWorkStatusPanelEnabled(!workStatusPanelEnabled);
-  };
-  const workStatusToggleTitle = workStatusToggleActive
-    ? t('header.workStatusPanel.hide')
-    : t(workStatusOverlayForm ? 'header.workStatusPanel.showOverlay' : 'header.workStatusPanel.show');
+  const workStatus = useWorkStatusToggle(Boolean(showWorkStatus) && !hidden);
 
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
   const sessionTitle = useDirectorySync(
@@ -839,16 +764,16 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
         <button
           type="button"
           data-work-status-toggle="true"
-          onClick={handleWorkStatusToggle}
+          onClick={workStatus.toggle}
           className={cn(
             'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            workStatusToggleActive
+            workStatus.active
               ? 'oc-selected text-interactive-selection-foreground'
               : 'text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground',
           )}
           aria-label={t('header.workStatusPanel.toggleAria')}
-          aria-pressed={workStatusToggleActive}
-          title={workStatusToggleTitle}
+          aria-pressed={workStatus.active}
+          title={workStatus.shortcut ? `${workStatus.label} (${workStatus.shortcut})` : workStatus.label}
         >
           <Icon name="panel-card" className="h-4 w-4" />
         </button>

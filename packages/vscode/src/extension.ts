@@ -3,6 +3,7 @@ import { ChatViewProvider } from './ChatViewProvider';
 import { SessionEditorPanelProvider } from './SessionEditorPanelProvider';
 import { createOpenCodeManager, type OpenCodeManager } from './opencode';
 import { readMachineSetting } from './machine-settings';
+import { configureClaudeLoginMachine } from './claudeLogin';
 import { configureOpenCodeCredentials, openCodeCredentialSource } from './opencodeAuth';
 import { formatOpenCodeStatusProbes, runOpenCodeStatusProbes } from './opencodeStatusProbes';
 import { guardProjectStartCommandSource, openCodeTrust } from './opencodeTrust';
@@ -10,6 +11,7 @@ import { configureProjectStartCommandSource, openCodeProjectStartCommandSource }
 import { startGlobalEventWatcher, stopGlobalEventWatcher, setChatViewProvider } from './sessionActivityWatcher';
 import { pathsEqualWithNormalizedDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
+import { selectNewSessionWorkspace } from './selectNewSessionWorkspace';
 import { InlineCommentThreads, SIDEBAR_SURFACE_ID } from './InlineCommentThreads';
 import { registerAddLineCommentCommand } from './lineCommentCommand';
 import { applyConnectAttemptTimeout } from './networkDefaults';
@@ -17,6 +19,7 @@ import { disposeOutputChannel, getOutputChannel } from './outputChannel';
 import { stopGitProcesses } from './bridge-git-process-runtime';
 import { registerGenerateCommitMessageCommand } from './scmCommitMessage';
 import { createSessionNotifier } from './sessionNotifications';
+import { newSessionTabArgsSchema, openSessionInEditorArgsSchema } from './bridge-vscode-policy';
 import { vscodeSettingsNavigationSchema, type VSCodeSettingsNavigation } from '../../ui/src/lib/settings/vscodeNavigation';
 
 let chatViewProvider: ChatViewProvider | undefined;
@@ -135,14 +138,16 @@ export async function activate(context: vscode.ExtensionContext) {
 
 
   const config = vscode.workspace.getConfiguration('openchamber');
+  const sessionTabs = config.get<boolean>('openSessionsInEditorTabs') === true;
   const legacyApiUrl = readMachineSetting('apiUrl');
-  if (/^https?:\/\/localhost:4768\d\/?$/.test(legacyApiUrl.trim())) {
+  if (readMachineSetting('useSharedOpenCodeService') !== true && /^https?:\/\/localhost:4768\d\/?$/.test(legacyApiUrl.trim())) {
     await config.update('apiUrl', '', vscode.ConfigurationTarget.Global);
   }
 
   openCodeManager = createOpenCodeManager(context);
   configureOpenCodeCredentials(openCodeCredentialSource(openCodeManager));
   const manager = openCodeManager;
+  configureClaudeLoginMachine(() => manager.getApiUrl());
   configureProjectStartCommandSource(guardProjectStartCommandSource(openCodeProjectStartCommandSource({
     buildOpenCodeUrl: () => {
       const apiUrl = manager.getApiUrl();
@@ -152,7 +157,7 @@ export async function activate(context: vscode.ExtensionContext) {
     getOpenCodeAuthHeaders: () => manager.getOpenCodeAuthHeaders(),
   }), openCodeTrust));
 
-  chatViewProvider = new ChatViewProvider(context, context.extensionUri, openCodeManager);
+  chatViewProvider = new ChatViewProvider(context, context.extensionUri, openCodeManager, sessionTabs);
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
@@ -204,49 +209,12 @@ export async function activate(context: vscode.ExtensionContext) {
     return true;
   };
 
-  const selectNewSessionWorkspace = async (directory?: string) => {
-    const candidates = resolveWorkspaceFolders(vscode.workspace.workspaceFolders ?? []);
-    let folderPath = directory;
-
-    if (!folderPath && candidates.length === 0) {
-      return { directory: undefined, workspaceFolders: candidates };
-    }
-
-    if (!folderPath) {
-      folderPath = candidates.length === 1
-        ? candidates[0].path
-        : (await vscode.window.showQuickPick(
-            candidates.map((folder) => ({ label: folder.name, description: folder.path, path: folder.path })),
-            { placeHolder: 'Select a workspace folder for this session', matchOnDescription: true }
-          ))?.path;
-    }
-
-    if (!folderPath) {
-      return;
-    }
-
-    if (openCodeManager) {
-      const result = await openCodeManager.setWorkingDirectory(folderPath);
-      if (!result.success) {
-        vscode.window.showErrorMessage(`OpenChamber: ${result.error}`);
-        return;
-      }
-    }
-
-    const workspaceFolders = candidates.some((folder) => folder.path === folderPath)
-      ? candidates
-      : [
-          ...candidates,
-          {
-            name: folderPath.split(/[\\/]/).filter(Boolean).pop() ?? folderPath,
-            path: folderPath,
-          },
-        ];
-    return { directory: folderPath, workspaceFolders };
-  };
-
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.focusChat', async () => {
+      if (sessionTabs) {
+        await sessionEditorProvider?.focusChatInput();
+        return;
+      }
       if (!(await revealChatViewForPayload())) {
         return;
       }
@@ -256,7 +224,8 @@ export async function activate(context: vscode.ExtensionContext) {
 
   void maybeMoveChatToRightSidebarOnStartup();
 
-  sessionEditorProvider = new SessionEditorPanelProvider(context, context.extensionUri, openCodeManager);
+  sessionEditorProvider = new SessionEditorPanelProvider(context, context.extensionUri, openCodeManager, sessionTabs);
+  context.subscriptions.push(sessionEditorProvider.registerSessionTabs());
 
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.internal.settingsSynced', (settings: unknown) => {
@@ -272,20 +241,24 @@ export async function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  const openSessionInChat = async (sessionId: string, messageId?: string) => {
+  const openSession = async (sessionId: string, messageId?: string) => {
+    if (sessionTabs) {
+      await sessionEditorProvider?.createOrShow(sessionId, undefined, messageId ? { messageId } : undefined);
+      return;
+    }
     if (await revealChatViewForPayload()) chatViewProvider?.openSession(sessionId, messageId);
   };
   const showSessionNotification = createSessionNotifier({
     isChatAttended: () => vscode.window.state.focused
-      && Boolean(chatViewProvider?.isVisible() || sessionEditorProvider?.hasVisiblePanel()),
+      && Boolean((!sessionTabs && chatViewProvider?.isVisible()) || sessionEditorProvider?.hasVisiblePanel()),
     show: (message, ...actions) => vscode.window.showInformationMessage(message, ...actions),
-    openSession: openSessionInChat,
+    openSession,
     openSessionLabel: t('Open Session'),
   });
 
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.internal.showNotification', showSessionNotification),
-    vscode.commands.registerCommand('openchamber.internal.openSession', (sessionId: unknown) => typeof sessionId === 'string' && sessionId ? openSessionInChat(sessionId) : undefined),
+    vscode.commands.registerCommand('openchamber.internal.openSession', (sessionId: unknown) => typeof sessionId === 'string' && sessionId ? openSession(sessionId) : undefined),
   );
 
   context.subscriptions.push(
@@ -297,11 +270,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.openAgentManager', async () => {
-      const workspace = await selectNewSessionWorkspace();
+      const workspace = await selectNewSessionWorkspace(openCodeManager);
       if (!workspace) {
         return;
       }
-      sessionEditorProvider?.createOrShowParallelDraft(workspace.directory);
+      await sessionEditorProvider?.createOrShowParallelDraft(workspace.directory);
     })
   );
 
@@ -324,40 +297,40 @@ export async function activate(context: vscode.ExtensionContext) {
         vscode.window.showInformationMessage(t('OpenChamber: No active session'));
         return;
       }
-      sessionEditorProvider?.createOrShow(activeSessionId, activeSessionTitle ?? undefined);
+      return sessionEditorProvider?.createOrShow(activeSessionId, activeSessionTitle ?? undefined);
     })
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('openchamber.openSessionInEditor', (sessionId: string, title?: string) => {
-      if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-        return;
-      }
-      sessionEditorProvider?.createOrShow(sessionId.trim(), title);
+    vscode.commands.registerCommand('openchamber.openSessionInEditor', (...args: unknown[]) => {
+      const parsed = openSessionInEditorArgsSchema.safeParse(args);
+      if (!parsed.success) return;
+      const [sessionId, title, overview] = parsed.data;
+      return sessionEditorProvider?.createOrShow(sessionId, title ?? undefined, overview);
     })
   );
 
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.openNewSessionInEditor', async () => {
-      const workspace = await selectNewSessionWorkspace();
+      const workspace = await selectNewSessionWorkspace(openCodeManager);
       if (!workspace) {
         return;
       }
-      sessionEditorProvider?.createOrShowNewSession(workspace.directory);
+      await sessionEditorProvider?.createOrShowNewSession(workspace.directory);
     })
   );
 
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.openCurrentOrNewSessionInEditor', async () => {
       if (activeSessionId) {
-        sessionEditorProvider?.createOrShow(activeSessionId, activeSessionTitle ?? undefined);
+        await sessionEditorProvider?.createOrShow(activeSessionId, activeSessionTitle ?? undefined);
         return;
       }
-      const workspace = await selectNewSessionWorkspace();
+      const workspace = await selectNewSessionWorkspace(openCodeManager);
       if (!workspace) {
         return;
       }
-      sessionEditorProvider?.createOrShowNewSession(workspace.directory);
+      await sessionEditorProvider?.createOrShowNewSession(workspace.directory);
     })
   );
 
@@ -406,7 +379,7 @@ export async function activate(context: vscode.ExtensionContext) {
         text: selectedText,
       };
 
-      if (!sessionEditorProvider?.addContextSelectionToActivePanel(contextSelection)) {
+      if (!(await sessionEditorProvider?.addContextSelectionToActivePanel(contextSelection))) {
         if (!(await revealChatViewForPayload())) {
           return;
         }
@@ -473,7 +446,7 @@ export async function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      if (!sessionEditorProvider?.addFileAttachmentsToActivePanel(attachedFiles)) {
+      if (!(await sessionEditorProvider?.addFileAttachmentsToActivePanel(attachedFiles))) {
         if (!(await revealChatViewForPayload())) {
           return;
         }
@@ -510,7 +483,7 @@ export async function activate(context: vscode.ExtensionContext) {
         prompt = `${t('Explain the following Code / Text:')}\n\n${filePath}`;
       }
 
-      if (!sessionEditorProvider?.createSessionWithPromptInActivePanel(prompt)) {
+      if (!(await sessionEditorProvider?.createSessionWithPromptInActivePanel(prompt))) {
         if (!(await revealChatViewForPayload())) {
           return;
         }
@@ -543,7 +516,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
       const prompt = `${t('Improve the following Code:')}\n\n${filePath}:${lineRange}\n\`\`\`${languageId}\n${selectedText}\n\`\`\``;
 
-      if (!sessionEditorProvider?.createSessionWithPromptInActivePanel(prompt)) {
+      if (!(await sessionEditorProvider?.createSessionWithPromptInActivePanel(prompt))) {
         if (!(await revealChatViewForPayload())) {
           return;
         }
@@ -554,7 +527,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   const inlineCommentThreads = new InlineCommentThreads({
     submitDraft: async (payload) => {
-      const panelId = sessionEditorProvider?.addLineCommentToActivePanel(payload);
+      const panelId = await sessionEditorProvider?.addLineCommentToActivePanel(payload);
       if (panelId) {
         return panelId;
       }
@@ -610,11 +583,21 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('openchamber.newSession', async (directory?: unknown) => {
-      const workspace = await selectNewSessionWorkspace(typeof directory === 'string' ? directory : undefined);
+      const workspace = await selectNewSessionWorkspace(openCodeManager, typeof directory === 'string' ? directory : undefined);
       if (!workspace) {
         return;
       }
-      chatViewProvider?.createNewSession(workspace);
+      if (sessionTabs) {
+        await sessionEditorProvider?.createOrShowNewSession(workspace.directory);
+      } else {
+        chatViewProvider?.createNewSession(workspace);
+      }
+    }),
+    vscode.commands.registerCommand('openchamber.newSessionTab', async (...args: unknown[]) => {
+      if (!sessionTabs) return;
+      const [draft] = newSessionTabArgsSchema.parse(args);
+      const workspace = await selectNewSessionWorkspace(openCodeManager, draft.directory);
+      if (workspace) await sessionEditorProvider?.createOrShowNewSession(workspace.directory, draft);
     })
   );
 
@@ -766,7 +749,9 @@ export async function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  registerGenerateCommitMessageCommand(context, openCodeManager);
+  registerGenerateCommitMessageCommand(context, openCodeManager, async (directory) => {
+    if (await revealChatViewForPayload()) chatViewProvider?.reviewOpenCodeTrust(directory);
+  });
 
   void openCodeManager.start();
 }

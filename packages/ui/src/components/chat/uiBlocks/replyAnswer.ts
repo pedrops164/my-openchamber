@@ -1,12 +1,13 @@
 import React from 'react';
+import type { z } from 'zod';
 import { opencodeClient } from '@/lib/opencode/client';
 import { ascendingId } from '@/lib/opencode/ids';
 import type { Message } from '@/lib/opencode/model';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { announceOwnTurn } from '@/components/chat/lib/scroll/turnAnchor';
 import { commitStagedRevert } from '@/sync/session-actions';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
-import { stableReplyInputId, UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord, type UiBlockReplyAnswerData } from './answer';
+import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from '@/lib/uiBlockReply';
+import { stableReplyInputId, type UiBlockReplyAnswerData } from './answer';
 
 type ReplyBlock = { sessionId: string; directory: string; messageId: string; block: string };
 
@@ -29,28 +30,29 @@ const inputIdFor = (runtimeKey: string, target: ReplyBlock): string => stableRep
 
 export async function sendUiBlockReplyAnswer(target: ReplyBlock, answer: UiBlockReplyAnswerData, text: string): Promise<void> {
   const runtimeKey = getRuntimeKey();
-  announceOwnTurn(target.sessionId, 'answered');
-  try {
-    await commitStagedRevert(target.sessionId, target.directory);
-    await opencodeClient.resumeWithSyntheticInput({
-      runtimeKey,
-      id: inputIdFor(runtimeKey, target),
-      sessionId: target.sessionId,
-      directory: target.directory,
-      text,
-      metadata: { [UI_BLOCK_ANSWER_METADATA_KEY]: { messageId: target.messageId, block: target.block, answer } },
-    });
-  } catch (error) {
-    announceOwnTurn(target.sessionId, 'failed');
-    throw error;
-  }
+  await commitStagedRevert(target.sessionId, target.directory);
+  await opencodeClient.resumeWithSyntheticInput({
+    runtimeKey,
+    id: inputIdFor(runtimeKey, target),
+    sessionId: target.sessionId,
+    directory: target.directory,
+    text,
+    metadata: { [UI_BLOCK_ANSWER_METADATA_KEY]: { messageId: target.messageId, block: target.block, answer } },
+  });
 }
+
+type ReplyAnswerRecord = z.infer<typeof uiBlockAnswerRecord>;
+
+export const readReplyAnswerRecord = (message: Message): ReplyAnswerRecord | null => {
+  if (message.role !== 'synthetic') return null;
+  const record = uiBlockAnswerRecord.safeParse(message.metadata?.[UI_BLOCK_ANSWER_METADATA_KEY]);
+  return record.success ? record.data : null;
+};
 
 const findAnswer = (messages: Message[], target: ReplyBlock): UiBlockReplyAnswerData | null => {
   for (const message of messages) {
-    if (message.role !== 'synthetic') continue;
-    const record = uiBlockAnswerRecord.safeParse(message.metadata?.[UI_BLOCK_ANSWER_METADATA_KEY]);
-    if (record.success && record.data.messageId === target.messageId && record.data.block === target.block) return record.data.answer;
+    const record = readReplyAnswerRecord(message);
+    if (record && record.messageId === target.messageId && record.block === target.block) return record.answer;
   }
   return null;
 };

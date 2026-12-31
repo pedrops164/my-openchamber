@@ -20,3 +20,11 @@ test('a Mac directory build supplies the cache configuration omitted by electron
   const helper = await new AppUpdater(null, app).getOrCreateDownloadHelper();
   assert.equal(helper.cacheDir, path.join(root, 'fixture-updater'));
 });
+
+// Fork: "My OpenChamber" drops `publish`, so it has no update feed to describe.
+test('a directory build without an update feed writes no update configuration', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'directory-updater-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeDirectoryUpdateConfig({ targets: [{ name: 'dir' }], packager: { config: {}, appInfo: {} } }, root);
+  assert.equal(fs.existsSync(path.join(root, 'app-update.yml')), false);
+});

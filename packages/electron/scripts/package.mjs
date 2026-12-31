@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canaryBuildConfig } from './canary-build-config.mjs';
 import { mineBuildConfig } from './mine-build-config.mjs';
+import { localMacSigningArgs } from './local-mac-signing.mjs';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
 
 const env = { ...process.env };
@@ -29,10 +30,16 @@ if (env.OPENCHAMBER_DESKTOP_CHANNEL === 'mine') {
 }
 const targetArchitecture = resolveTargetArchitecture({ environment: env, builderArgs });
 
+if (process.platform === 'darwin') {
+  builderArgs.push(...localMacSigningArgs(env, builderArgs));
+}
+
 if (process.platform === 'win32' && !env.CSC_LINK && !env.WINDOWS_CSC_LINK) {
   env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   console.log('[electron] Windows code signing disabled; building unsigned installer.');
 }
+
+if (process.platform === 'linux' && !env.XZ_DEFAULTS) env.XZ_DEFAULTS = '--threads=0';
 
 const bunBinaryCandidates = [
   process.env.npm_execpath,
@@ -45,7 +52,7 @@ const bunBinary = bunBinaryCandidates.find((candidate) => {
     return candidate === 'bun' || candidate === 'bun.exe' || fs.existsSync(candidate);
   }
   return false;
-}) || (process.platform === 'win32' ? 'bun.exe' : 'bun');
+});
 
 if (process.platform === 'linux' && !builderArgs.some((argument) => (
   argument === '--x64' || argument === '--arm64' || argument === '--arch' || argument.startsWith('--arch=')
